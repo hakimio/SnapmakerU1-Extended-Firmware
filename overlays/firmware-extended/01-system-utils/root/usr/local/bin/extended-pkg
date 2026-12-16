@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+# SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
 
 #
 # Generic package manager for the optional apps installed to `/oem/apps`.
@@ -20,6 +23,10 @@
 #   PKG_APP_DIR      Install root (default: /oem/apps/<name>)
 #   PKG_PREFIX       Versioned directory name, minus `-$PKG_VERSION`
 #                    (default: <name>)
+#   PKG_STRIP_COMPONENTS
+#                    Leading directories to drop when unpacking, `1` or `0`
+#                    (default: 1). Use `0` for archives whose files sit at the
+#                    top level instead of inside a single directory.
 #   PKG_BINARIES     Paths, relative to the install directory, that must exist
 #                    and be executable for the package to count as installed.
 #                    When empty, the install directory merely has to exist.
@@ -61,6 +68,7 @@ fi
 PKG_LABEL="$PKG"
 PKG_APP_DIR="/oem/apps/$PKG"
 PKG_PREFIX="$PKG"
+PKG_STRIP_COMPONENTS=1
 PKG_BINARIES=""
 PKG_CLEAN_PATHS=""
 PKG_LEGACY_DIR=""
@@ -74,6 +82,11 @@ for required in PKG_VERSION PKG_URL PKG_SHA256; do
         exit 1
     fi
 done
+
+if [[ "$PKG_STRIP_COMPONENTS" != 0 && "$PKG_STRIP_COMPONENTS" != 1 ]]; then
+    echo "Package '$PKG' sets PKG_STRIP_COMPONENTS to '$PKG_STRIP_COMPONENTS', expected 0 or 1"
+    exit 1
+fi
 
 VERSIONED_DIR="$PKG_APP_DIR/$PKG_PREFIX-$PKG_VERSION"
 TMP_DIR="$PKG_APP_DIR/tmp"
@@ -126,7 +139,8 @@ clean() {
     echo "Removed."
 }
 
-# Unpack `$1` into `$2`, dropping the archive's single leading directory.
+# Unpack `$1` into `$2`, dropping the archive's single leading directory
+# unless `PKG_STRIP_COMPONENTS` is `0`.
 extract() {
     local archive=$1 dest=$2
 
@@ -135,6 +149,12 @@ extract() {
             rm -rf "$dest.unpack"
             mkdir -p "$dest.unpack"
             unzip -q "$archive" -d "$dest.unpack" || return 1
+
+            if [[ "$PKG_STRIP_COMPONENTS" == 0 ]]; then
+                rm -rf "$dest"
+                mv "$dest.unpack" "$dest" || return 1
+                return 0
+            fi
 
             local top=("$dest.unpack"/*)
             if [[ ${#top[@]} -ne 1 || ! -d "${top[0]}" ]]; then
@@ -148,7 +168,7 @@ extract() {
             ;;
         *)
             mkdir -p "$dest"
-            tar --strip-components=1 -xzf "$archive" -C "$dest" || return 1
+            tar --strip-components="$PKG_STRIP_COMPONENTS" -xzf "$archive" -C "$dest" || return 1
             ;;
     esac
 }
@@ -198,6 +218,18 @@ download() {
     echo "$PKG_LABEL $PKG_VERSION installed to $PKG_APP_DIR"
 }
 
+# Move this process (and everything download() forks, notably a
+# pkg_post_install that pip installs into a venv) into the uncapped
+# ext/actions cgroup, out from under whatever capped cgroup the caller
+# runs in - e.g. firmware-config.py's ext/firmware-config, capped at
+# 64M, which a venv install regularly exceeds. Degrades gracefully via
+# limits_enter itself if cgroup v2 or the helper is unavailable.
+enter_actions_cgroup() {
+    # shellcheck disable=SC1091
+    [ -f /usr/local/sbin/limits-helper.sh ] && . /usr/local/sbin/limits-helper.sh
+    declare -F limits_enter >/dev/null && limits_enter actions max
+}
+
 case "$COMMAND" in
     check)
         check
@@ -206,6 +238,7 @@ case "$COMMAND" in
         needs_upgrade
         ;;
     upgrade)
+        enter_actions_cgroup
         if ! download; then
             rm -rf "$TMP_DIR"
             exit 1
@@ -215,6 +248,7 @@ case "$COMMAND" in
         if check; then
             exit 0
         fi
+        enter_actions_cgroup
         if ! clean; then
             echo "Failed to clean old installation"
             exit 1

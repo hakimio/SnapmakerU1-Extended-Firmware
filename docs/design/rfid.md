@@ -19,12 +19,12 @@ For the OpenSpool payload format and field reference, see
 
 What each detection system or hardware reader can identify.
 
-| Reader | Author | Hardware | Snapmaker | OpenSpool | Bambu | Creality | Anycubic | Elegoo | Qidi | TigerTag | SpoolEase | SpoolLink | Support |
-|--------|--------|----------|-----------|-----------|-------|----------|----------|--------|------|----------|-----------|-----------|---------|
-| Snapmaker (built-in, default) | [Snapmaker](https://github.com/Snapmaker) | Internal | ✅ | ✅ | – | – | – | – | – | – | – | ✅ | — |
-| [OpenRFID](https://github.com/suchmememanyskill/OpenRFID) | [suchmememanyskill](https://github.com/suchmememanyskill) | Internal | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| External - wasikuss: [snapmaker-u1-remote-rfid-reader](https://github.com/wasikuss/snapmaker-u1-remote-rfid-reader) | [wasikuss](https://github.com/wasikuss) | External — ESP32-C3 + PN532 | – | ✅ | – | – | – | – | – | – | – | – | — |
-| External - baze: [snapmaker-u1-drybox-nfc-reader](https://gitlab.com/baze/snapmaker-u1-drybox-nfc-reader) | [baze](https://gitlab.com/baze) | External — ESP32-C3 + PN532, browser-flashable, [printable case](https://www.printables.com/model/1637071-remote-nfc-rfid-reader-for-snapmaker-u1) | – | ✅ | – | – | – | – | – | – | – | ✅ | — |
+| Reader | Author | Hardware | Snapmaker | OpenSpool | Bambu | Creality | Anycubic | Elegoo | Qidi | OpenTag3D | TigerTag | SpoolEase | SpoolLink | Support |
+|--------|--------|----------|-----------|-----------|-------|----------|----------|--------|------|-----------|----------|-----------|-----------|---------|
+| Snapmaker (built-in, default) | [Snapmaker](https://github.com/Snapmaker) | Internal | ✅ | ✅ | – | – | – | – | – | - | – | – | ✅ | — |
+| [OpenRFID](https://github.com/suchmememanyskill/OpenRFID) | [suchmememanyskill](https://github.com/suchmememanyskill) | Internal | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| External - wasikuss: [snapmaker-u1-remote-rfid-reader](https://github.com/wasikuss/snapmaker-u1-remote-rfid-reader) | [wasikuss](https://github.com/wasikuss) | External — ESP32-C3 + PN532 | – | ✅ | – | – | – | - | – | – | – | – | – | — |
+| External - baze: [snapmaker-u1-drybox-nfc-reader](https://gitlab.com/baze/snapmaker-u1-drybox-nfc-reader) | [baze](https://gitlab.com/baze) | External — ESP32-C3 + PN532, browser-flashable, [printable case](https://www.printables.com/model/1637071-remote-nfc-rfid-reader-for-snapmaker-u1) | – | ✅ | – | – | - | – | – | – | – | – | ✅ | — |
 
 **Notes:**
 
@@ -48,13 +48,16 @@ with JSON (MIME type `application/json`) also works.
 | App | Author | Platform | Reads | Writes | Vendor Tags | Source | Support |
 |-----|--------|----------|-------|--------|--------------|--------|---------|
 | [U1-RFID](https://github.com/DnG-Crafts/U1-RFID) | [DnG-Crafts](https://github.com/DnG-Crafts) | Android ([Google Play](https://play.google.com/store/apps/details?id=dngsoftware.u1rfid)) | OpenSpool | OpenSpool, including all U1 extended fields | – | [GitHub](https://github.com/DnG-Crafts/U1-RFID) (source) | — |
-| [SpoolPainter](https://github.com/ni4223/SpoolPainter) | [ni4223](https://github.com/ni4223) | Android ([Google Play](https://play.google.com/store/apps/details?id=com.spoolpainter.app)) | OpenSpool | OpenSpool | Bambu, Snapmaker, QIDI, Anycubic, Elegoo, Creality | [GitHub](https://github.com/ni4223/SpoolPainter) (GPL-3.0) | [![US](https://img.shields.io/badge/Snapmaker%20US-00B2E3?logo=shopify&logoColor=white)](https://snapmaker-us.myshopify.com?ref=ni42) [![EU](https://img.shields.io/badge/Snapmaker%20EU-00B2E3?logo=shopify&logoColor=white)](https://snapmaker-eu.myshopify.com?ref=ni42) [![Global](https://img.shields.io/badge/Snapmaker%20Global-00B2E3?logo=shopify&logoColor=white)](https://test-snapmaker.myshopify.com?ref=ni42)<br>Referral Code: `ni42` |
-| [SpoolKid](https://github.com/marko-p/SpoolKid) | [Marco](https://github.com/marko-p) | iOS ([TestFlight beta](https://testflight.apple.com/join/Y4BmejQk); build from source) | OpenSpool, OpenTag3D, ELEGOO, Anycubic ACE; UID-only for Mifare Classic and unrecognized tags | OpenSpool, OpenTag3D, ELEGOO, Anycubic ACE | ELEGOO, Anycubic ACE | [GitHub](https://github.com/marko-p/SpoolKid) (MIT) | [![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/spoolkid) [![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/marko-p) |
+| [SpoolPainter](https://github.com/ni4223/SpoolPainter) | [ni4223](https://github.com/ni4223) | Android ([Google Play](https://play.google.com/store/apps/details?id=com.spoolpainter.app)) | OpenSpool | OpenSpool | Bambu, Snapmaker, QIDI, Anycubic, Elegoo, Creality | [GitHub](https://github.com/ni4223/SpoolPainter) (GPL-3.0) | [![Polymaker](https://img.shields.io/badge/Polymaker-108474?logo=shopify&logoColor=white)](https://shop.polymaker.com/NI42)<br>[![US](https://img.shields.io/badge/Snapmaker%20US-00B2E3?logo=shopify&logoColor=white)](https://snapmaker-us.myshopify.com?ref=ni42) [![EU](https://img.shields.io/badge/Snapmaker%20EU-00B2E3?logo=shopify&logoColor=white)](https://snapmaker-eu.myshopify.com?ref=ni42) [![Global](https://img.shields.io/badge/Snapmaker%20Global-00B2E3?logo=shopify&logoColor=white)](https://test-snapmaker.myshopify.com?ref=ni42)<br>Snapmaker Referral Code: `ni42` |
+| [SpoolKid](https://github.com/marko-p/SpoolKid) | [Marco](https://github.com/marko-p) | iOS ([TestFlight beta](https://testflight.apple.com/join/Y4BmejQk); build from source) | OpenSpool, OpenTag3D, ELEGOO, Anycubic ACE; UID-only for Mifare Classic and unrecognized tags | OpenSpool, OpenTag3D, ELEGOO, Anycubic ACE | ELEGOO, OpenTag3D, Anycubic ACE | [GitHub](https://github.com/marko-p/SpoolKid) (AGPL-3.0) | [![Ko-fi](https://img.shields.io/badge/Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/spoolkid) [![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/marko-p) |
 | [OpenSpool app](https://github.com/spuder/OpenSpoolMobile) | [spuder](https://github.com/spuder) | Android, iOS | OpenSpool (basic fields) | OpenSpool (basic fields) | – | [GitHub](https://github.com/spuder/OpenSpoolMobile) (source) | [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://www.buymeacoffee.com/openspool) |
 | [PrintTag-Web](https://printtag-web.pages.dev) | [paxx12](https://github.com/paxx12) | Android (Chrome, Web NFC) | OpenSpool, OpenPrintTag | OpenSpool, OpenPrintTag | – | [GitHub](https://github.com/paxx12/PrintTag-Web) (source) | [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/paxx12) |
-| [NFC Tools](https://www.wakdev.com/en/apps/nfc-tools.html) | [wakdev](https://github.com/wakdev) | Android ([Google Play](https://play.google.com/store/apps/details?id=com.wakdev.wdnfc)), iOS ([App Store](https://apps.apple.com/us/app/nfc-tools/id1252962749)) | Any NDEF | Any NDEF | – | Closed source | — |
+| [NFC Tools](https://www.wakdev.com/en/apps/nfc-tools.html) | [wakdev](https://github.com/wakdev) | Android ([Google Play](https://play.google.com/store/apps/details?id=com.wakdev.wdnfc)), iOS ([App Store](https://apps.apple.com/us/app/nfc-tools/id1252962749)) | OpenPrintTag, OpenTag3D, OpenSpool, Any NDEF | OpenPrintTag, OpenTag3D, OpenSpool, Any NDEF | – | Closed source | — |
 | [TigerTag Studio Manager](https://github.com/TigerTag-Project/TigerTag-Studio-Manager) | TigerSystem | Windows, macOS, Linux (desktop, ACR122U USB NFC reader recommended) | TigerTag | TigerTag | – | [GitHub](https://github.com/TigerTag-Project/TigerTag-Studio-Manager) (MIT) | — |
 | [TigerTag Connect](https://tigertag.io/) | TigerSystem | Android ([Google Play](https://play.google.com/store/apps/details?id=com.tigertag.connect)), iOS ([App Store](https://apps.apple.com/us/app/tigertag-rfid-connect/id6745437963)) | TigerTag | TigerTag | – | Closed source | — |
+| [SpoolSense iOS App](https://spoolsense.org/) | SpoolSense | iOS ([App Store](https://apps.apple.com/us/app/spoolsense-nfc-filament-tags/id6789256550)) | OpenPrintTag, OpenTag3D, OpenSpool, TigerTag | OpenPrintTag, OpenTag3D, OpenSpool, TigerTag | - | Closed source | - |
+| [SpoolFlux](https://spoolflux.dingdongclick.de/) | SpoolFlux | iOS ([App Store](https://spoolflux.dingdongclick.de/)) | OpenPrintTag, OpenTag3D, OpenSpool, TigerTag, Anycubic ACE | OpenPrintTag, OpenTag3D, OpenSpool, TigerTag, Anycubic ACE | - | Closed source | - |
+| [FilaSpool](https://apps.apple.com/us/app/filaspool/id6762657898) | [jacfx7](https://github.com/jacfx7) | iOS ([App Store](https://apps.apple.com/us/app/filaspool/id6762657898)), Android ([Google Play](https://play.google.com/store/apps/details?id=com.jjclar4.filaspool)) | OpenSpool, OpenPrintTag, OpenTag3D | OpenSpool (including `spool_id` and `subtype`) | – | Closed source | — |
 
 **Notes:**
 
@@ -72,7 +75,7 @@ filament tag detection, based on the [OpenRFID](https://github.com/suchmememanys
 project. It adds support for tagged spools from multiple manufacturers.
 
 To enable it, navigate to the [firmware-config](../firmware_config.md) web
-interface, go to **Snapmaker Components > RFID Detection System**, and select
+interface, go to **Snapmaker Components > Filament Detection**, and select
 **OpenRFID** or **OpenRFID (force generic vendor)**.
 
 - **OpenRFID** - Filament is identified by brand and type. Spools unrecognized by Snapmaker Orca are hidden in Snapmaker Orca.
@@ -87,6 +90,7 @@ interface, go to **Snapmaker Components > RFID Detection System**, and select
 | Snapmaker | Yes | - |
 | Elegoo | No | Elegoo spools tagged with RFID work unreliably |
 | [OpenSpool](https://openspool.io/) | Yes | - |
+| [OpenTag3D](https://opentag3d.info/) | Yes | - |
 | TigerTag | Yes | Fully offline implementation |
 | Qidi | Yes | - |
 | [SpoolEase](https://spoolease.io/) | No | NTAG NDEF tags; enable the processor to use |
@@ -131,6 +135,48 @@ enabled by default. Add the processor to the same file to use them:
 ```ini
 [spoolease_tag_processor]
 ```
+
+## RFID Reader Power
+
+Which setting to use: see the [guidance](../firmware_config.md#rfid-reader-power-slots-3-and-4).
+
+Slots 3 and 4 share one reader chip (as do slots 1 and 2). Only the coil select
+differs, so with slot 3 selected the coil of slot 4 can still wake slot 4's tag,
+which then collides with the right tag or answers instead. In
+[#792](https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware/issues/792)
+slot 3 was affected by a tagged spool on slot 4, with NTAG, Mifare Classic
+(Bambu Lab) and Snapmaker tags. The reverse was not seen with the tag on the hub
+side of the spool, but with a Snapmaker spool on slot 3, lowering only slot 3
+made slot 4 stop reading, so both slots are lowered together. Only slots 3 and 4
+were reported.
+
+`reduced` sets the stock `rf_power` option of slots 3 and 4 to `low` (about a
+quarter of full drive: CWGsP 0x10, CWGsN 0x4, the values reported working on
+hardware); `stock` changes nothing. It applies to Snapmaker and OpenRFID
+detection and is stored in `extended2.cfg`:
+
+```ini
+[rfid_power]
+slot34: reduced
+```
+
+Unset or invalid values mean `stock` (a warning is logged). Each time Klipper
+starts, `extended/klipper/rfid_slot34_reduced.cfg` is linked to the stored reduced-power
+config (Snapmaker detection only) or removed; OpenRFID is given its stored
+config at start only when `reduced`.
+
+Since firmware 2.2.0, Klipper's `[fm175xx_reader]` has per-channel `rf_power`
+options (`max`, `high`, `medium`, `low`). `reduced` sets `soc_ch_2_rf_power`
+(slot 3) and `soc_ch_1_rf_power` (slot 4) to `low`. The stock configs set all
+channels to `max`, except `printer_v2.cfg`, which sets slot 3 to `medium`. So
+on those boards `stock` means `medium` for slot 3 with Snapmaker detection. The
+OpenRFID reader does not read these options and uses full drive for `stock`.
+
+Advanced: for Snapmaker detection, a file of your own in `extended/klipper/`
+whose name sorts after `rfid_slot34_reduced.cfg` can override single values, e.g.
+`soc_ch_2_rf_power: medium` under `[fm175xx_reader]`. For OpenRFID, set
+`cw_gsp` / `cw_gsn` on `[gpio_enabled_rfid_reader slot_N_reader]` in
+`openrfid_user.cfg`.
 
 ## Manual Commands
 

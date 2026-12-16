@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+# SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
+
 import io
 import json
 import logging
@@ -53,7 +57,7 @@ def ndef_parse(data_buf):
 
         cc = data_io.read(4)
         if len(cc) < 4 or cc[0] != 0xE1:
-            return NDEF_PARAMETER_ERR, []
+            return NDEF_PARAMETER_ERR, [], card_uid
 
         records = []
 

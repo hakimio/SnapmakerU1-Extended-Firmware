@@ -1,9 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+# SPDX-FileCopyrightText: Copyright (c) 2025 @paxx12, @horzadome
+
 on:
   push:
     branches:
       - main
       - 'stable-*'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   custom-firmware-build:
@@ -50,21 +58,29 @@ jobs:
       shell: bash
       run: |
         nextVer=$(./scripts/next_version.sh paxx12)
-        echo "GIT_VERSION=${nextVer//v/}" | tee -a $GITHUB_ENV
+        echo "GIT_VERSION=${nextVer#v}" | tee -a $GITHUB_ENV
 
     - name: Download firmware
       run: ./dev.sh make firmware
 
     - name: Build with Extended Fluidd firmware
+      env:
+        FIRMWARE_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        # Repository variable, set only on the upstream repository
+        FIRMWARE_UPGRADE_URL: ${{ vars.FIRMWARE_UPGRADE_URL }}
       run: ./dev.sh make build PROFILE=extended OUTPUT_FILE=U1_extended_${{ env.GIT_VERSION }}_upgrade.bin
 
     - name: Generate Changelog
       run: make changelog >> RELEASE.md
 
+    - name: Append checksums to release notes
+      run: node .github/scripts/append_checksums.js RELEASE.md U1_extended_${{ env.GIT_VERSION }}_upgrade.bin
+
     - name: 'Release debian files'
       uses: ncipollo/release-action@v1
       with:
         tag: "v${{ env.GIT_VERSION }}"
+        name: "v${{ env.GIT_VERSION }}"
         allowUpdates: false
         updateOnlyUnreleased: true
         draft: true

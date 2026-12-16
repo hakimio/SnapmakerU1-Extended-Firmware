@@ -1,7 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+# SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
+
 PKG_LABEL="OctoEverywhere"
-PKG_VERSION=5.1.1
+PKG_VERSION=5.4.1
 PKG_URL="https://github.com/QuinnDamerell/OctoPrint-OctoEverywhere/archive/refs/tags/${PKG_VERSION}.zip"
-PKG_SHA256=264f3fd3b1b1f326cfc019e7716b6ffa8759658852ce076b94022ef7da40f8fe
+PKG_SHA256=35094badc87045d8cec9de81a788dce9523f6a2329289c609244e3f4a40fd15b
 # GitHub archives unpack to `OctoPrint-OctoEverywhere-<tag>`.
 PKG_PREFIX="OctoPrint-OctoEverywhere"
 
