@@ -16,6 +16,18 @@ from the [multiACE](multiace.md) integration. Do not enable both.
 
 The options are stored in `extended/mods/ace_device.cfg`.
 
+## Connection
+
+Ace Mod looks for the ACE every second. You can plug it in or switch it on
+after the printer has started. With `device_version: auto` it finds both ACE
+models. If several ACE units are connected, set `serial` in `ace_device.cfg` to
+the one to use.
+
+If the ACE restarts or loses the connection during a print, Ace Mod connects
+again and starts feed assist when the extruder next pushes filament. Until then
+the extruder pulls the filament without help. A load, unload or retract that was
+interrupted does not continue, so start it again.
+
 ## Web page
 
 Open `http://<printer-ip>/ace/`, or use the **Anycubic ACE** link in Firmware

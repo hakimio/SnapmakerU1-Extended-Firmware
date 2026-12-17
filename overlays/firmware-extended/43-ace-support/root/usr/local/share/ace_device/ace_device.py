@@ -1,5 +1,5 @@
 # https://github.com/DnG-Crafts/U1-Ace
-import serial, threading, time, logging, json, struct, queue, traceback, glob, copy, random, configparser
+import serial, threading, time, logging, json, struct, queue, traceback, glob, copy, random, configparser, os
 from datetime import datetime
 from . import filament_protocol
 from . import ace2_protocol
@@ -7,7 +7,6 @@ from . import ace2_protocol
 ACE1_GLOB = '/dev/serial/by-id/usb-ANYCUBIC*'
 ACE2_GLOB = '/dev/serial/by-id/usb-1a86_USB_Single_Serial_*'
 ACE1_DEFAULT_SERIAL = '/dev/serial/by-id/usb-ANYCUBIC_ACE_1-if00'
-ACE2_DEFAULT_SERIAL = '/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B5F070433-if00'
 
 # Slot status strings the v2 backend emits for hard error codes
 # (FEED_ERROR / ROLLBACK_ERROR / PRELOAD_ERROR / STUCK_ERROR /
@@ -34,6 +33,16 @@ ACE2_MAX_DRYER_TEMP = 65
 
 # No status report for this long counts as a lost ACE in get_status().
 ACE_REPORT_TIMEOUT = 10.0
+
+# How often to check for a lost connection and to look for the ACE
+CONNECTION_CHECK_INTERVAL = 1.0
+
+# Seconds to wait for the ACE 2 to answer after the port is opened
+HANDSHAKE_TIMEOUT = 5.0
+
+# Requests that are still sent after a reconnect. The ACE may have kept
+# running if only the connection was lost.
+STOP_METHODS = {'stop_feed_filament', 'stop_feed_assist', 'drying_stop'}
 
 # Seconds before start_feed_assist is sent to the ACE 2 again
 ASSIST_RETRY_DELAY = 2.0    # after a refusal
@@ -68,49 +77,23 @@ class AceDevice:
                             self.device_version)
             self.device_version = 'auto'
 
-        configured_serial = config.get(
-            'serial', '/dev/serial/by-id/usb-ANYCUBIC_ACE_1-if00')
-        ace1_devices = glob.glob(ACE1_GLOB)
-        ace2_devices = glob.glob(ACE2_GLOB)
+        self.configured_serial = config.get('serial', ACE1_DEFAULT_SERIAL)
+        self.configured_baud = config.getint('baud', 115200)
+        self._read_dryer_limits(config)
 
-        # noinspection PyUnusedLocal
-        detected = None
-        if self.device_version == 'ace1':
-            detected = 'ace1'
-            self.serial_name = ace1_devices[0] if ace1_devices else configured_serial
-        elif self.device_version == 'ace2':
-            detected = 'ace2'
-            self.serial_name = ace2_devices[0] if ace2_devices else configured_serial
-        else:  # auto
-            if ace1_devices:
-                detected = 'ace1'
-                self.serial_name = ace1_devices[0]
-            elif ace2_devices:
-                detected = 'ace2'
-                self.serial_name = ace2_devices[0]
-            else:
-                self.serial_name = configured_serial
-                detected = _guess_version_from_path(self.serial_name) or 'ace1'
-
-        self._is_v2 = (detected == 'ace2')
-        logging.info("ACE: detected %s on %s",
-                     'ACE 2 Pro' if self._is_v2 else 'ACE 1 Pro',
-                     self.serial_name)
-
-        # Baud: honor explicit config, but auto-upgrade 115200 -> 230400
-        # when we detected an ACE 2 so existing configs keep working.
-        configured_baud = config.getint('baud', 115200)
-        if self._is_v2 and configured_baud == 115200:
-            self.baud = 230400
-            logging.info("ACE: overriding baud 115200 -> 230400 for ACE 2 Pro")
-        else:
-            self.baud = configured_baud
+        self.serial_name = None
+        path, version = self._find_device()
+        if path is None:
+            logging.warning("ACE: no ACE found, waiting for it")
+            path = self.configured_serial
+            version = (self.device_version if self.device_version != 'auto'
+                       else _guess_version_from_path(path) or 'ace1')
+        self._set_device(path, version)
         self.feed_speed = config.getint('feed_speed', 90)
         self.load_speed = config.getint('load_speed', 100)
         self.retract_speed = config.getint('retract_speed', 100)
         self.feed_check_len = config.getint('feed_check_len', 100)
         self.feed_check_error_len = config.getint('feed_check_error_len', 90)
-        self.max_dryer_temp = self._get_max_dryer_temp(config)
         self.enable_feed_assist = config.getboolean('enable_feed_assist', True)
         # Direction-confirmation window: how long the opposite direction
         # must be sustained before we actually flip mode. Brief slicer
@@ -163,14 +146,15 @@ class AceDevice:
 
 
         self._connected = False
+        self._connect_error = None
         self._serial = None
+        self.main_timer = None
         self._request_id = 0
         self._queue = queue.Queue()
         self._callback_map = {}
         # v2 transport state (ACE 2 Pro)
         self._v2_seq = 0
         self._v2_callback_map = {}   # seq -> (callback, response_decoder)
-        self._v2_rx_buf = bytearray()
         self._info = {}
         self._feed_assist_index = -1
         self._last_filament_data = [("", "", [0, 0, 0])] * 4 
@@ -236,13 +220,54 @@ class AceDevice:
         self.gcode.register_command('SET_FILAMENT_CONFIG', self.cmd_SET_FILAMENT_CONFIG)
 
 
-    def _get_max_dryer_temp(self, config):
+    def _find_device(self):
+        """Return the port and the version of the ACE, or None, None.
+
+        Runs on every connection attempt, so the ACE can be plugged in or
+        switched on after Klipper has started.
+        """
+        wanted = self.device_version
+        guess = _guess_version_from_path(self.configured_serial)
+        if (os.path.exists(self.configured_serial)
+                and (wanted == 'auto' or guess in (None, wanted))):
+            return (self.configured_serial,
+                    wanted if wanted != 'auto' else guess or 'ace1')
+        for version, pattern in (('ace1', ACE1_GLOB), ('ace2', ACE2_GLOB)):
+            if wanted not in ('auto', version):
+                continue
+            devices = sorted(glob.glob(pattern))
+            if self.serial_name in devices:
+                return self.serial_name, version
+            if devices:
+                return devices[0], version
+        return None, None
+
+
+    def _set_device(self, path, version):
+        self.serial_name = path
+        self._is_v2 = version == 'ace2'
+        logging.info("ACE: using %s on %s",
+                     'ACE 2 Pro' if self._is_v2 else 'ACE 1 Pro', path)
+        # Honor the configured baud, but replace the ACE 1 default for an
+        # ACE 2 so existing configs keep working.
+        self.baud = self.configured_baud
+        if self._is_v2 and self.baud == 115200:
+            self.baud = 230400
+        self.max_dryer_temp = self._get_max_dryer_temp()
+
+
+    def _read_dryer_limits(self, config):
         limit = config.getint('max_dryer_temperature', ACE1_MAX_DRYER_TEMP)
         # Older configs set 55 for both models. Keep any other value.
         limit_v2 = (ACE2_MAX_DRYER_TEMP if limit == ACE1_MAX_DRYER_TEMP
                     else limit)
         # Klipper rejects options that are not read, so read it for the ACE 1 too
         limit_v2 = config.getint('max_dryer_temperature_ace2', limit_v2)
+        self._dryer_limits = (limit, limit_v2)
+
+
+    def _get_max_dryer_temp(self):
+        limit, limit_v2 = self._dryer_limits
         model_limit = ACE1_MAX_DRYER_TEMP
         if self._is_v2:
             limit, model_limit = limit_v2, ACE2_MAX_DRYER_TEMP
@@ -522,7 +547,7 @@ class AceDevice:
             self._connected = False
 
 
-    def _v2_handshake(self):
+    def _v2_handshake(self, port):
         """Optional ACE 2 Pro discover + assign-device-id before polling.
 
         The ACE 2 Pro happily answers status requests without assignment in
@@ -531,16 +556,21 @@ class AceDevice:
         well-tested path. Failures here are non-fatal.
         """
         try:
-            self._serial.reset_input_buffer()
-            self._serial.write(ace2_protocol.build_discover_packet(seq=1))
-            self._serial.flush()
+            port.reset_input_buffer()
             buf = bytearray()
-            deadline = time.time() + 1.0
+            # After a restart of the ACE the port can be back before the ACE
+            # answers, and it would miss the settings sent after this.
+            deadline = time.monotonic() + HANDSHAKE_TIMEOUT
+            next_try = 0.
             uids = None
-            while time.time() < deadline and uids is None:
-                n = self._serial.in_waiting
+            while time.monotonic() < deadline and uids is None:
+                if time.monotonic() >= next_try:
+                    next_try = time.monotonic() + 1.0
+                    port.write(ace2_protocol.build_discover_packet(seq=1))
+                    port.flush()
+                n = port.in_waiting
                 if n:
-                    buf.extend(self._serial.read(n))
+                    buf.extend(port.read(n))
                     packets, buf = ace2_protocol.parse_stream(buf)
                     for p in packets:
                         if (p['is_resp']
@@ -555,14 +585,14 @@ class AceDevice:
                 logging.info(
                     "ACE: ACE 2 discovered uid 0x%08X-0x%08X-0x%08X",
                     uids[0], uids[1], uids[2])
-                self._serial.write(ace2_protocol.build_assign_id_packet(
+                port.write(ace2_protocol.build_assign_id_packet(
                     uids[0], uids[1], uids[2], dev_id=1, seq=2))
-                self._serial.flush()
+                port.flush()
                 time.sleep(0.2)
             else:
                 logging.info(
                     "ACE: no ACE 2 discover response; proceeding anyway")
-            self._serial.reset_input_buffer()
+            port.reset_input_buffer()
         except Exception as e:
             logging.warning("ACE: v2 handshake failed (continuing): %s", e)
 
@@ -794,7 +824,18 @@ class AceDevice:
     def _connection_timer(self, eventtime):
         if not self._connected:
             self._attempt_connection()
-        return eventtime + (5.0 if not self._connected else 20.0)
+        return eventtime + CONNECTION_CHECK_INTERVAL
+
+
+    def _drop_stale_requests(self):
+        """Drop feeds, retracts and starts queued before a reconnect."""
+        stops = []
+        while not self._queue.empty():
+            task = self._queue.get()
+            if task and task[0].get('method') in STOP_METHODS:
+                stops.append(task)
+        for task in stops:
+            self._queue.put(task)
 
 
     def _feed_handler(self, channel, detect):
@@ -832,19 +873,16 @@ class AceDevice:
                 try: self._serial.close()
                 except: pass
 
-            # If device_version is forced to 'ace2' but serial still points at
-            # the ACE 1 default (user left the config untouched), auto-correct
-            # to the ACE 2 path so the connection actually succeeds.
-            if (self.device_version == 'ace2'
-                    and self.serial_name == ACE1_DEFAULT_SERIAL):
-                ace2_devices = glob.glob(ACE2_GLOB)
-                self.serial_name = ace2_devices[0] if ace2_devices else ACE2_DEFAULT_SERIAL
-                logging.info(
-                    "ACE: device_version=ace2 with ACE 1 default serial; "
-                    "auto-corrected to %s", self.serial_name)
+            path, version = self._find_device()
+            if path is None:
+                raise OSError('no ACE found')
+            if (path != self.serial_name
+                    or self._is_v2 != (version == 'ace2')):
+                self._set_device(path, version)
 
-            self._serial = serial.Serial(port=self.serial_name, baudrate=self.baud, timeout=0.2)
+            port = self._serial = serial.Serial(port=self.serial_name, baudrate=self.baud, timeout=0.2)
             if self._serial.isOpen():
+                self._drop_stale_requests()
                 self._info_time = None
                 self._temps = {}
                 self._slot_filament = [None] * 4
@@ -856,36 +894,34 @@ class AceDevice:
                 self._assist_mode_per_slot.clear()
                 self._pending_mode_switch.clear()
                 self._last_extrusion_times.clear()
+                self._assist_retry_at.clear()
                 self._retract_in_progress.clear()
                 if self._is_v2:
-                    self._v2_rx_buf = bytearray()
                     self._v2_callback_map = {}
                     self._v2_seq = 0
-                    # Run the ACE 2 handshake synchronously before the reader
-                    # and writer threads start, so neither of them contends
-                    # with it on the serial port.
-                    self._v2_handshake()
                     self.send_request(
                         request={'method': 'set_feed_check',
                                  'params': {'check_len': self.feed_check_len,
                                             'error_len': self.feed_check_error_len}},
                         callback=None)
 
-                if not hasattr(self, '_writer_thread') or not self._writer_thread.is_alive():
-                    self._writer_thread = threading.Thread(target=self._writer)
-                    self._writer_thread.setDaemon(True)
-                    self._writer_thread.start()
-                
-                if not hasattr(self, '_reader_thread') or not self._reader_thread.is_alive():
-                    self._reader_thread = threading.Thread(target=self._reader)
-                    self._reader_thread.setDaemon(True)
-                    self._reader_thread.start()
+                # The threads of an earlier connection stop by themselves
+                # when self._serial is another port.
+                ready = threading.Event()
+                for target in (self._writer, self._reader):
+                    threading.Thread(target=target, args=(port, ready),
+                                     daemon=True).start()
 
-                self.main_timer = self.reactor.register_timer(self._main_eval, self.reactor.NOW)
+                if self.main_timer is None:
+                    self.main_timer = self.reactor.register_timer(self._main_eval, self.reactor.NOW)
+                self._connect_error = None
                 logging.info("ACE: Connected successfully")
         except Exception as e:
             self._connected = False
-            logging.error("ACE: Connection attempt failed: %s" % str(e))
+            # An attempt runs every second, so log each error once
+            if str(e) != self._connect_error:
+                self._connect_error = str(e)
+                logging.error("ACE: Connection attempt failed: %s" % str(e))
 
 
     def _handle_disconnect(self):
@@ -894,8 +930,13 @@ class AceDevice:
             try: self._serial.close()
             except: pass
         self._serial = None
-        try: self.reactor.unregister_timer(self.main_timer)
-        except: pass
+        if self.main_timer is not None:
+            self.reactor.unregister_timer(self.main_timer)
+            self.main_timer = None
+
+
+    def _is_current_port(self, port):
+        return self._connected and self._serial is port
 
 
     def _main_eval(self, eventtime):
@@ -1595,11 +1636,12 @@ class AceDevice:
         }
 
 
-    def _writer(self):
+    def _writer(self, port, ready):
         if self._is_v2:
-            self._writer_v2()
+            ready.wait()
+            self._writer_v2(port)
             return
-        while self._connected:
+        while self._is_current_port(port):
             try:
                 if not self._queue.empty():
                     task = self._queue.get()
@@ -1624,8 +1666,8 @@ class AceDevice:
                 time.sleep(0.5)
 
 
-    def _writer_v2(self):
-        while self._connected:
+    def _writer_v2(self, port):
+        while self._is_current_port(port):
             try:
                 if not self._queue.empty():
                     task = self._queue.get()
@@ -1640,18 +1682,24 @@ class AceDevice:
                 time.sleep(0.5)
 
 
-    def _reader(self):
+    def _reader(self, port, ready):
         if self._is_v2:
-            self._reader_v2()
-            return
-        while self._connected:
+            # The handshake can take more than a second, so it must not run
+            # in the reactor. The writer waits for it.
             try:
-                header = self._serial.read(2)
+                self._v2_handshake(port)
+            finally:
+                ready.set()
+            self._reader_v2(port)
+            return
+        while self._is_current_port(port):
+            try:
+                header = port.read(2)
                 if header != b"\xFF\xAA": continue
-                len_bytes = self._serial.read(2)
+                len_bytes = port.read(2)
                 if len(len_bytes) < 2: continue
                 payload_len = struct.unpack('@H', len_bytes)[0]
-                full_payload = self._serial.read(payload_len + 3)
+                full_payload = port.read(payload_len + 3)
                 json_str = full_payload[:payload_len].decode('utf-8', errors='ignore')
 
                 response = json.loads(json_str)
@@ -1663,18 +1711,18 @@ class AceDevice:
                 time.sleep(0.1)
 
 
-    def _reader_v2(self):
-        while self._connected:
+    def _reader_v2(self, port):
+        rx_buf = bytearray()
+        while self._is_current_port(port):
             try:
-                n = self._serial.in_waiting
+                n = port.in_waiting
                 if n:
-                    self._v2_rx_buf.extend(self._serial.read(n))
+                    rx_buf.extend(port.read(n))
                 else:
                     time.sleep(0.02)
-                if not self._v2_rx_buf:
+                if not rx_buf:
                     continue
-                packets, self._v2_rx_buf = ace2_protocol.parse_stream(
-                    self._v2_rx_buf)
+                packets, rx_buf = ace2_protocol.parse_stream(rx_buf)
                 for p in packets:
                     if not p['is_resp']:
                         continue
