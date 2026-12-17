@@ -42,9 +42,16 @@ Choose a temperature and a duration, then select **Start drying**. Select
 **Stop drying** to end it early. Check which temperature your filament
 tolerates first, because all four spools are heated.
 
-The highest temperature is `max_dryer_temperature` in `ace_device.cfg`, 55 °C
-by default. Klipper refuses a higher one, whether it comes from the page or
-from a G-code command.
+The highest temperature is 55 °C for the ACE 1 and 65 °C for the ACE 2. Klipper
+refuses a higher one, whether it comes from the page or from a G-code command.
+To set a lower limit, change `max_dryer_temperature` (ACE 1) or
+`max_dryer_temperature_ace2` (ACE 2) in `ace_device.cfg`.
+
+An `ace_device.cfg` from an older firmware has no `max_dryer_temperature_ace2`.
+The ACE 2 limit is then 65 °C, unless `max_dryer_temperature` was changed from
+55. The `Start_Ace_Dryer` macro in an older file still stops at 55 °C. To
+replace the file, set **Ace Mod** to **Disabled** and then to **Enabled**. This
+resets the Ace Mod options.
 
 ## G-code commands
 

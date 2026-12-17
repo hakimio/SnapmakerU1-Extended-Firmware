@@ -28,6 +28,10 @@ _STATES_INCOMPATIBLE_WITH_ASSIST = {
 }
 
 
+# The highest dryer temperature of each model
+ACE1_MAX_DRYER_TEMP = 55
+ACE2_MAX_DRYER_TEMP = 65
+
 # No status report for this long counts as a lost ACE in get_status().
 ACE_REPORT_TIMEOUT = 10.0
 
@@ -102,7 +106,7 @@ class AceDevice:
         self.retract_speed = config.getint('retract_speed', 100)
         self.feed_check_len = config.getint('feed_check_len', 100)
         self.feed_check_error_len = config.getint('feed_check_error_len', 90)
-        self.max_dryer_temp = config.getint('max_dryer_temperature', 55)
+        self.max_dryer_temp = self._get_max_dryer_temp(config)
         self.enable_feed_assist = config.getboolean('enable_feed_assist', True)
         # Direction-confirmation window: how long the opposite direction
         # must be sustained before we actually flip mode. Brief slicer
@@ -223,6 +227,22 @@ class AceDevice:
         self.gcode.register_command('ACE_GET_TEMP', self.cmd_ACE_GET_TEMP)
         self.gcode.register_command('ACE_GET_STATUS', self.cmd_ACE_GET_STATUS)
         self.gcode.register_command('SET_FILAMENT_CONFIG', self.cmd_SET_FILAMENT_CONFIG)
+
+
+    def _get_max_dryer_temp(self, config):
+        limit = config.getint('max_dryer_temperature', ACE1_MAX_DRYER_TEMP)
+        # Older configs set 55 for both models. Keep any other value.
+        limit_v2 = (ACE2_MAX_DRYER_TEMP if limit == ACE1_MAX_DRYER_TEMP
+                    else limit)
+        # Klipper rejects options that are not read, so read it for the ACE 1 too
+        limit_v2 = config.getint('max_dryer_temperature_ace2', limit_v2)
+        model_limit = ACE1_MAX_DRYER_TEMP
+        if self._is_v2:
+            limit, model_limit = limit_v2, ACE2_MAX_DRYER_TEMP
+        if limit > model_limit:
+            logging.warning("ACE: lowering the dryer limit from %d to %d",
+                            limit, model_limit)
+        return min(limit, model_limit)
 
 
     def feeder_mode(self):
