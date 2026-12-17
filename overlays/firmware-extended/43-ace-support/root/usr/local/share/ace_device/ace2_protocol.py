@@ -392,7 +392,8 @@ def _decode_filament_info(payload):
         'hotbed_temp': {'min': bd_min, 'max': bd_max},
         'diameter': diameter,
         'total': pb_first(f, 9, 0),
-        'remainder': pb_first(f, 11, 0),
+        # v2 reports mm, 'total' is in m
+        'remainder': round(cast(int, pb_first(f, 11, 0)) / 1000.0, 1),
         'code': pb_first(f, 12, 0),
         # Logged to find out what they hold
         'unknown': {n: [v for _, v in f[n]] for n in (2, 10) if n in f},

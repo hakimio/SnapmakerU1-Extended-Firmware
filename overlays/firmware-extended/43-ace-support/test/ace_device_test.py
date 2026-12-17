@@ -308,6 +308,12 @@ class TagTest(AceTestCase):
                 self.make_ace()
                 self.assertEqual(self.filament(*tag), expected)
 
+    def test_remaining_length_is_in_metres(self):
+        info = protocol._decode_filament_info(
+            protocol.pb_uint32(9, 330) + protocol.pb_uint32(11, 222760))
+        self.assertEqual((info["result"]["total"],
+                          info["result"]["remainder"]), (330, 222.8))
+
     def test_tag_identified_after_the_preload(self):
         self.make_ace()
         self.report((READY, UNKNOWN))
