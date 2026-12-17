@@ -1,6 +1,8 @@
---- rootfs.original/usr/local/share/firmware-config/functions/05_settings.yaml	2026-03-31 04:56:28.000000000 +0800
-+++ rootfs/usr/local/share/firmware-config/functions/05_settings.yaml	2026-03-29 03:42:58.000000000 +0800
-@@ -1,4 +1,6 @@
+--- rootfs.original/usr/local/share/firmware-config/functions/05_settings.yaml
++++ rootfs/usr/local/share/firmware-config/functions/05_settings.yaml
+@@ -3,6 +3,8 @@
+ # SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
+ 
  settings:
 +  ace_mod:
 +    label: Ace Mod
