@@ -28,6 +28,13 @@ _STATES_INCOMPATIBLE_WITH_ASSIST = {
 }
 
 
+# No status report for this long counts as a lost ACE in get_status().
+ACE_REPORT_TIMEOUT = 10.0
+
+# Dryer states of both protocols in which the dryer is off.
+DRYER_OFF_STATUSES = {'stop', 'free', 'stopping', 'ptc_error', 'ntc_error'}
+
+
 def _guess_version_from_path(path):
     if not path:
         return None
@@ -196,6 +203,12 @@ class AceDevice:
         # by _handle_status_update when the slot transitions to empty/ready.
         self._retract_in_progress = set()
         self._feed_states_restored = False
+        # Data for get_status()
+        self._info_time = None
+        self._temps = {}
+        self._next_temp_poll = 0.
+        self._slot_filament = [None] * 4
+        self._next_filament_poll = [0.] * 4
         self._dryer_error = None
 
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
@@ -779,6 +792,10 @@ class AceDevice:
 
             self._serial = serial.Serial(port=self.serial_name, baudrate=self.baud, timeout=0.2)
             if self._serial.isOpen():
+                self._info_time = None
+                self._temps = {}
+                self._slot_filament = [None] * 4
+                self._next_filament_poll = [0.] * 4
                 self._connected = True
                 # The device forgets any in-flight assist on a reconnect, so
                 # drop our local belief that those slots are still assisting.
@@ -1142,12 +1159,16 @@ class AceDevice:
     def _handle_status_update(self, _printer_instance, response):
         if 'result' in response:
             self._info = response['result']
+            self._info_time = self.reactor.monotonic()
             # Log slot status transitions so it's clear when a slot enters or
             # leaves 'assisting' / 'feeding' / 'preload' / 'ready' on the wire.
             slots = self._info.get('slots') or []
             if not hasattr(self, '_last_logged_slot_status'):
                 self._last_logged_slot_status = [None, None, None, None]
             for i, slot in enumerate(slots[:4]):
+                if slot.get('rfid') != 2:
+                    self._slot_filament[i] = None
+                    self._next_filament_poll[i] = 0.
                 st = slot.get('status')
                 prev = self._last_logged_slot_status[i]
                 if st != prev:
@@ -1408,6 +1429,111 @@ class AceDevice:
                     logging.error("ACE: failed to pause print: %s", e)
 
 
+    def _next_poll(self):
+        """Return the request to send when no command is queued.
+
+        Mostly get_status. The filament details of identified slots and the
+        ACE 2 temperatures are only read for get_status().
+        """
+        now = self.reactor.monotonic()
+        slots = (self._info or {}).get('slots') or []
+        for i, slot in enumerate(slots[:4]):
+            if (slot.get('rfid') == 2 and self._slot_filament[i] is None
+                    and now >= self._next_filament_poll[i]):
+                self._next_filament_poll[i] = now + 30.
+                return ({'method': 'get_filament_info',
+                         'params': {'index': i}},
+                        lambda _ace, resp, i=i: self._store_filament(i, resp))
+        if self._is_v2 and now >= self._next_temp_poll:
+            self._next_temp_poll = now + 10.
+            return {'method': 'get_temp'}, self._store_temps
+        return {'method': 'get_status'}, self._handle_status_update
+
+
+    def _store_filament(self, idx, response):
+        result = response.get('result') or {}
+        if result.get('rfid') == 2:
+            self._slot_filament[idx] = result
+
+
+    def _store_temps(self, _ace, response):
+        self._temps = response.get('result') or {}
+
+
+    def get_status(self, eventtime):
+        """State for Moonraker. A value the ACE does not report is None."""
+        info, info_time = self._info or {}, self._info_time
+        if not self._connected:
+            state = 'disconnected'
+        elif info_time is None:
+            state = 'waiting'
+        elif eventtime - info_time > ACE_REPORT_TIMEOUT:
+            state = 'not_responding'
+        else:
+            state = 'connected'
+        online = state == 'connected'
+        if not online:
+            info = {}
+
+        dryer = info.get('dryer_status') or info.get('dryer') or {}
+        dryer_status = dryer.get('status')
+        drying = (dryer_status is not None
+                  and dryer_status not in DRYER_OFF_STATUSES)
+        # The ACE 2 leaves out fields that are 0, so 0 means no reading
+        temps = self._temps if online else {}
+        return {
+            'state': state,
+            'model': (None if not online else
+                      'ACE 2 Pro' if self._is_v2 else 'ACE 1 Pro'),
+            'work_status': info.get('status'),
+            'temperature': info.get('temp'),
+            'humidity': info.get('humidity') or None,
+            'temperatures': {
+                name: round(temps[name], 1) if temps.get(name) else None
+                for name in ('box1_temp', 'box2_temp', 'ptc1_temp',
+                             'ptc2_temp', 'env_temp')},
+            'dryer': {
+                'status': dryer_status,
+                'active': drying,
+                'target_temp': dryer.get('target_temp') if drying else None,
+                'remain_time': (dryer.get('remain_time', dryer.get('remain'))
+                                if drying else None),
+                'max_temp': self.max_dryer_temp,
+                'error': self._dryer_error,
+            },
+            'feeder_mode': self.enable_feeder_mode,
+            'feed_assist': self.enable_feed_assist,
+            'slots': [self._get_slot_status(i, slot) for i, slot in
+                      enumerate((info.get('slots') or [])[:4])],
+        }
+
+
+    def _get_slot_status(self, idx, slot):
+        rfid = slot.get('rfid')
+        filament = None
+        details = self._slot_filament[idx]
+        if rfid == 2 and details:
+            color = details.get('color')
+            filament = {
+                'type': details.get('type') or None,
+                'brand': details.get('brand') or None,
+                'sku': details.get('sku') or None,
+                'color': ('#%02X%02X%02X' % tuple(color[:3])
+                          if color and len(color) >= 3 else None),
+                'total': details.get('total') or None,
+                'remainder': details.get('remainder') or None,
+                'diameter': details.get('diameter') or None,
+                'extruder_temp': dict(details.get('extruder_temp') or {}),
+                'hotbed_temp': dict(details.get('hotbed_temp') or {}),
+            }
+        return {
+            'status': slot.get('status'),
+            'rfid': rfid,
+            'assist': self._assist_mode_per_slot.get(idx),
+            'filament': filament,
+        }
+
+
     def _writer(self):
         if self._is_v2:
             self._writer_v2()
@@ -1426,8 +1552,10 @@ class AceDevice:
                 else:
                     msg_id = self._request_id
                     self._request_id = (self._request_id + 1) % 300000
-                    self._callback_map[msg_id] = self._handle_status_update
-                    self._send_request({"id": msg_id, "method": "get_status"})
+                    req, cb = self._next_poll()
+                    self._callback_map[msg_id] = cb
+                    req['id'] = msg_id
+                    self._send_request(req)
 
                 time.sleep(0.5)
             except Exception as e:
@@ -1444,9 +1572,7 @@ class AceDevice:
                         req, cb = task
                         self._send_request_v2(req, cb)
                 else:
-                    self._send_request_v2(
-                        {'method': 'get_status'},
-                        self._handle_status_update)
+                    self._send_request_v2(*self._next_poll())
                 time.sleep(0.5)
             except Exception as e:
                 logging.error("ACE v2 Writer error: %s", str(e))
