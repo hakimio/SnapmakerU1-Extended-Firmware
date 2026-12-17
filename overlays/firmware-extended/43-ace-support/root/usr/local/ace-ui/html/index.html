@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware -->
+
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Anycubic ACE</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+    <h1>Anycubic ACE</h1>
+    <span id="state" class="badge">Connecting</span>
+</header>
+
+<main>
+    <div id="notice" class="notice" role="status">Connecting to the printer</div>
+
+    <div id="ace" hidden>
+        <section class="card">
+            <h2 id="model"></h2>
+            <dl id="device" class="values"></dl>
+        </section>
+
+        <section class="card">
+            <h2>Dryer <span id="dryer-state" class="badge"></span></h2>
+            <dl id="dryer" class="values"></dl>
+            <form id="dry-form">
+                <label class="temp-field">
+                    <span>Temperature (°C)</span>
+                    <span class="temp-inputs">
+                        <input type="range" id="temp-range" min="35" max="55" step="1" value="45" aria-label="Temperature slider">
+                        <input type="number" id="temp" min="35" max="55" step="1" value="45" inputmode="numeric" required>
+                    </span>
+                </label>
+                <label>
+                    <span>Duration</span>
+                    <select id="duration">
+                        <option value="60">1 hour</option>
+                        <option value="120">2 hours</option>
+                        <option value="240" selected>4 hours</option>
+                        <option value="360">6 hours</option>
+                        <option value="480">8 hours</option>
+                        <option value="720">12 hours</option>
+                        <option value="1440">24 hours</option>
+                    </select>
+                </label>
+                <div class="buttons">
+                    <button type="submit" id="start" class="primary">Start drying</button>
+                    <button type="button" id="stop">Stop drying</button>
+                </div>
+            </form>
+            <p id="dry-message" role="status"></p>
+        </section>
+
+        <h2>Slots</h2>
+        <div id="slots"></div>
+    </div>
+</main>
+<script src="script.js"></script>
+</body>
+</html>
