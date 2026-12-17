@@ -17,11 +17,12 @@ Ignore the U1 RFID readers when `disable_u1_rfid` is set.
          self._fm175xx_reader = self.printer.lookup_object('fm175xx_reader')
          if not self._fm175xx_reader.enabled:
              self._fm175xx_reader = None
-@@ -142,6 +144,9 @@
+@@ -142,6 +144,10 @@
          if channel < 0 or channel >= self._channel_nums:
              return
  
 +        if self.ace_device is not None and self.ace_device.disable_rfid():
++            self._state[channel] = FILAMENT_DT_STATE_IDLE
 +            return
 +
          if (fm175xx_reader.FM175XX_CARD_INFO_READ == operation):
