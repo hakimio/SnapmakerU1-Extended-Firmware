@@ -6,12 +6,29 @@
     --bg: #1a1a1a;
     --card: #2d2d2d;
     --item: #3d3d3d;
+    --border: #555;
     --accent: #ff6b35;
+    --on-accent: #1a1a1a;
     --text: #ffffff;
     --muted: #b0b0b0;
     --success: #6fcf73;
     --error: #ff7b70;
     --warning: #ffb74d;
+}
+
+[data-theme=light] {
+    color-scheme: light;
+    --bg: #f0f0f0;
+    --card: #ffffff;
+    --item: #ededed;
+    --border: #999;
+    --accent: #c2410c;
+    --on-accent: #ffffff;
+    --text: #1a1a1a;
+    --muted: #5c5c5c;
+    --success: #1b6e2c;
+    --error: #b71c1c;
+    --warning: #8a4b00;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -29,13 +46,15 @@ header, main { max-width: 900px; margin: 0 auto; }
 
 header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
     margin-bottom: 16px;
 }
 
-h1 { color: var(--accent); font-size: 22px; }
+#theme { width: auto; margin-left: auto; height: 36px; font-size: 14px; }
+
+h1 { color: var(--accent); font-size: 22px; white-space: nowrap; }
 h2 { font-size: 16px; margin-bottom: 12px; }
 a { color: var(--accent); }
 
@@ -96,7 +115,7 @@ input[type=range] { flex: 1; min-width: 0; height: 44px; accent-color: var(--acc
 input[type=number], select, button {
     height: 44px;
     padding: 0 12px;
-    border: 1px solid #555;
+    border: 1px solid var(--border);
     border-radius: 6px;
     background: var(--item);
     color: var(--text);
@@ -108,7 +127,7 @@ input[type=number] { width: 80px; }
 
 .buttons { display: flex; gap: 12px; }
 button { font-weight: 600; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #1a1a1a; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 
