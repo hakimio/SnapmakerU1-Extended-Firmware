@@ -94,6 +94,9 @@ class AceDevice:
         self.retract_speed = config.getint('retract_speed', 100)
         self.feed_check_len = config.getint('feed_check_len', 100)
         self.feed_check_error_len = config.getint('feed_check_error_len', 90)
+        if max(self.feed_check_len, self.feed_check_error_len) > 255:
+            logging.warning("ACE: the ACE 2 feed check lengths are limited "
+                            "to 255 mm")
         self.enable_feed_assist = config.getboolean('enable_feed_assist', True)
         # Direction-confirmation window: how long the opposite direction
         # must be sustained before we actually flip mode. Brief slicer
@@ -901,8 +904,9 @@ class AceDevice:
                     self._v2_seq = 0
                     self.send_request(
                         request={'method': 'set_feed_check',
-                                 'params': {'check_len': self.feed_check_len,
-                                            'error_len': self.feed_check_error_len}},
+                                 'params': {
+                                     'check_len': min(self.feed_check_len, 255),
+                                     'error_len': min(self.feed_check_error_len, 255)}},
                         callback=None)
 
                 # The threads of an earlier connection stop by themselves
