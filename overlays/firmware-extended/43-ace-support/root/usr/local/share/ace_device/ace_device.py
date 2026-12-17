@@ -35,6 +35,10 @@ ACE2_MAX_DRYER_TEMP = 65
 # No status report for this long counts as a lost ACE in get_status().
 ACE_REPORT_TIMEOUT = 10.0
 
+# Seconds before start_feed_assist is sent to the ACE 2 again
+ASSIST_RETRY_DELAY = 2.0    # after a refusal
+ASSIST_REPLY_TIMEOUT = 4.0  # without an answer
+
 # Dryer states of both protocols in which the dryer is off.
 DRYER_OFF_STATUSES = {'stop', 'free', 'stopping', 'ptc_error', 'ntc_error'}
 
@@ -203,6 +207,9 @@ class AceDevice:
         # motion above the velocity threshold. After feed_assist_idle_timeout
         # seconds of quiet on a slot, _assist_loop_eval stops its assist.
         self._last_extrusion_times = {}
+        # ACE 2: slot -> time to send start_feed_assist again. Removed when
+        # the ACE confirms the start.
+        self._assist_retry_at = {}
         # Slots that currently have a single long ROLLBACK in flight. Cleared
         # by _handle_status_update when the slot transitions to empty/ready.
         self._retract_in_progress = set()
@@ -317,6 +324,9 @@ class AceDevice:
         logging.info("ACE: -> start_feed_assist slot=%d (%s)", idx, why)
         self._assist_active_slots.add(idx)
         self._assist_mode_per_slot[idx] = 'feed'
+        if self._is_v2:
+            self._assist_retry_at[idx] = (
+                self.reactor.monotonic() + ASSIST_REPLY_TIMEOUT)
         def _cb(_ace_ref, resp):
             if not resp:
                 return
@@ -325,7 +335,11 @@ class AceDevice:
                 logging.warning(
                     "ACE: start_feed_assist slot=%d FAILED code=%s msg=%s",
                     idx, code, resp.get('msg', ''))
+                if idx in self._assist_retry_at:
+                    self._assist_retry_at[idx] = (
+                        self.reactor.monotonic() + ASSIST_RETRY_DELAY)
             else:
+                self._assist_retry_at.pop(idx, None)
                 logging.info("ACE: start_feed_assist slot=%d ack", idx)
         self.send_request(
             request={'method': 'start_feed_assist', 'params': {'index': idx}},
@@ -351,12 +365,14 @@ class AceDevice:
         self._assist_mode_per_slot.pop(idx, None)
         self._pending_mode_switch.pop(idx, None)
         self._last_extrusion_times.pop(idx, None)
+        self._assist_retry_at.pop(idx, None)
 
 
     def _start_unwind_assist(self, idx, why=''):
         logging.info("ACE: -> start_unwind_assist slot=%d (%s)", idx, why)
         self._assist_active_slots.add(idx)
         self._assist_mode_per_slot[idx] = 'unwind'
+        self._assist_retry_at.pop(idx, None)
         def _cb(_ace_ref, resp):
             if not resp:
                 return
@@ -697,6 +713,12 @@ class AceDevice:
                         idx, current_mode, pending['target'], held,
                         current_mode, self.assist_mode_confirm_time)
                 self._pending_mode_switch.pop(idx, None)
+            if eventtime >= self._assist_retry_at.get(idx, self.reactor.NEVER):
+                # The ACE refused the last start or did not answer it
+                if slot_status == 'assisting':
+                    self._assist_retry_at.pop(idx, None)
+                else:
+                    self._start_feed_assist(idx, why='retry')
             return
 
         if in_set and current_mode is not None and current_mode != target:
