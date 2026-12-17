@@ -1223,6 +1223,10 @@ class AceDevice:
                         logging.info("ACE: Slot %d trigger. Entering Incremental Feed" % i)
                         self.auto_feed_step[i] = 1
                         self.feed_sent[i] = False
+                elif (prev_status == 'preload'
+                        and current_status in ACE_ERROR_STATUSES):
+                    # The tag can be known although the preload failed
+                    self.set_slot_rfid_info(i)
 
             elif self.auto_feed_step[i] == 1:
                 if self.port_sensor_hit[i]:
@@ -1553,9 +1557,11 @@ class AceDevice:
                 state = None
             active = self._resolve_active_extruder_index(
                 self.reactor.monotonic())
-            if kind == 'preload_error' and active not in (None, idx):
+            if state != 'printing':
+                pass
+            elif kind == 'preload_error' and active not in (None, idx):
                 logging.info("ACE: not pausing, slot %d is not in use", idx)
-            elif state == 'printing':
+            else:
                 try:
                     self.gcode.run_script_from_command('PAUSE')
                     logging.info("ACE: paused print due to %s", msg)
@@ -1573,6 +1579,7 @@ class AceDevice:
         slots = (self._info or {}).get('slots') or []
         for i, slot in enumerate(slots[:4]):
             if (slot.get('rfid') == 2 and self._slot_filament[i] is None
+                    and slot.get('status') != 'preload'
                     and now >= self._next_filament_poll[i]):
                 self._next_filament_poll[i] = now + 30.
                 return ({'method': 'get_filament_info',

@@ -40,7 +40,7 @@ protocol = importlib.import_module("extras.ace2_protocol")
 ace_device = importlib.import_module("extras.ace_device")
 
 # Slot and filament states of the ACE 2
-READY, FEEDING, ROLLBACK, ASSISTING = 0, 1, 2, 3
+READY, FEEDING, ROLLBACK, ASSISTING, PRELOADING = 0, 1, 2, 3, 5
 ASSIST_ERROR, PRELOAD_ERROR, STUCK = 131, 132, 133
 EMPTY, UNKNOWN, IDENTIFIED = 0, 1, 2
 
@@ -317,6 +317,20 @@ class TagTest(AceTestCase):
         for _ in range(3):
             self.report((READY, IDENTIFIED))
         self.assertEqual(self.sent(), [("get_filament_info", 0)])
+
+    def test_tag_is_used_when_the_preload_fails(self):
+        self.make_ace()
+        self.report((READY, EMPTY))
+        for tag in (UNKNOWN, IDENTIFIED):
+            self.report((PRELOADING, tag))
+            self.assertEqual(self.ace._next_poll()[0]["method"], "get_temp"
+                             if tag == UNKNOWN else "get_status")
+        self.assertEqual(self.sent(), [])
+        for _ in range(3):
+            self.report((PRELOAD_ERROR, IDENTIFIED))
+        self.assertEqual([request for request in self.sent()
+                          if not request[0].startswith("stop_")],
+                         [("get_filament_info", 0)])
 
 
 class FakePort:
