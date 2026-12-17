@@ -1,8 +1,7 @@
-import logging, copy, os
+import logging, os
 from . import filament_protocol
 from . import filament_protocol_ndef
 from . import fm175xx_reader
-from . import filament_feed
 
 # Error code
 FILAMENT_DT_OK                                  = 0
@@ -16,6 +15,10 @@ FILAMENT_DT_STATE_SELF_TESTING                  = 2
 
 FILAMENT_DT_CHANNEL_NUMS                        = 4
 FILAMENT_DT_CONFIG_FILE                         = "filament_detect.json"
+
+FILAMENT_DT_STARTUP_DETECT_DELAY                = 1.0
+FILAMENT_DT_STARTUP_DETECT_PERIOD               = 0.5
+FILAMENT_DT_STARTUP_DETECT_TIMEOUT              = 2.5
 
 DEFAULT_FILAMENT_DT_CONFIG = {
     'startup_stay': False
@@ -33,8 +36,10 @@ class FilamentDetector:
         self._config = self.printer.load_snapmaker_config_file(self._config_path, DEFAULT_FILAMENT_DT_CONFIG)
 
         self._channel_nums = FILAMENT_DT_CHANNEL_NUMS
-        self._filament_info = [copy.deepcopy(filament_protocol.FILAMENT_INFO_STRUCT) for i in range(self._channel_nums)]
+        self._filament_info = [dict(filament_protocol.FILAMENT_INFO_STRUCT) for i in range(self._channel_nums)]
         self._state = [FILAMENT_DT_STATE_IDLE for i in range(self._channel_nums)]
+        self._startup_detect_done = [False for i in range(self._channel_nums)]
+        self._startup_detect_deadline = 0.
         self._notify_data_update_cb = []
 
         self.filament_feed_objects = None
@@ -66,10 +71,25 @@ class FilamentDetector:
             self._fm175xx_reader.register_cb_2_card_info_deal(self._fm175xx_card_info_deal_callback)
 
         if self._config['startup_stay'] == False:
-            for i in range(self._channel_nums):
-                filament_sensor = self.printer.lookup_object('filament_motion_sensor e%d_filament' % (i))
-                if filament_sensor.get_status(0)['filament_detected'] and filament_sensor.get_status(0)['enabled']:
-                    self.request_update_filament_info(i)
+            if self._fm175xx_reader is not None:
+                self._fm175xx_reader.enable_first_scan_fail_fast()
+            self._startup_detect_deadline = self.reactor.monotonic() + FILAMENT_DT_STARTUP_DETECT_TIMEOUT
+            self.reactor.register_timer(self._startup_detect,
+                                        self.reactor.monotonic() + FILAMENT_DT_STARTUP_DETECT_DELAY)
+
+    def _startup_detect(self, eventtime):
+        for i in range(self._channel_nums):
+            if self._startup_detect_done[i]:
+                continue
+            filament_sensor = self.printer.lookup_object('filament_motion_sensor e%d_filament' % (i), None)
+            if filament_sensor is None:
+                continue
+            if filament_sensor.get_status(0)['filament_detected'] and filament_sensor.get_status(0)['enabled']:
+                self._startup_detect_done[i] = True
+                self.request_update_filament_info(i)
+        if eventtime < self._startup_detect_deadline:
+            return eventtime + FILAMENT_DT_STARTUP_DETECT_PERIOD
+        return self.reactor.NEVER
 
     def _feed_port_evt_handle(self, channel, detect):
         filament_sensor = self.printer.lookup_object('filament_motion_sensor e%d_filament' % (channel))
@@ -107,6 +127,7 @@ class FilamentDetector:
 
 
     def _filament_info_update(self, channel, info, is_clear=False):
+        info['CARD_EVENT_TIME'] = self.reactor.monotonic()
         self._filament_info[channel] = info
 
         # notify
@@ -147,9 +168,20 @@ class FilamentDetector:
             is_clear = True
 
         if (filament_info is None):
-            filament_info = copy.deepcopy(filament_protocol.FILAMENT_INFO_STRUCT)
+            filament_info = dict(filament_protocol.FILAMENT_INFO_STRUCT)
         else:
             self._self_test_success_cnt += 1
+
+        if fm175xx_reader.FM175XX_CARD_INFO_READ == operation:
+            if card_type == fm175xx_reader.FM175XX_MIFARE_CARD_TYPE_NTAG:
+                filament_info['CARD_TYPE'] = 'NTAG'
+                if card_data and len(card_data) >= 8:
+                    filament_info['CARD_UID'] = [card_data[0], card_data[1], card_data[2],
+                                                 card_data[4], card_data[5], card_data[6], card_data[7]]
+            elif card_type == fm175xx_reader.FM175XX_MIFARE_CARD_TYPE_M1:
+                filament_info['CARD_TYPE'] = 'M1'
+                if card_data and len(card_data) >= filament_protocol.M1_PROTO_UID_LEN:
+                    filament_info['CARD_UID'] = list(card_data[:filament_protocol.M1_PROTO_UID_LEN])
 
         self._state[channel] = FILAMENT_DT_STATE_IDLE
         self._filament_info_update(channel, filament_info, is_clear)
@@ -180,7 +212,7 @@ class FilamentDetector:
             self._fm175xx_reader.request_clear_card_info(channel)
         else:
             self._state[channel] = FILAMENT_DT_STATE_IDLE
-            self._filament_info_update(channel, copy.deepcopy(filament_protocol.FILAMENT_INFO_STRUCT), True)
+            self._filament_info_update(channel, dict(filament_protocol.FILAMENT_INFO_STRUCT), True)
 
     def get_a_filament_info(self, channel):
         error = FILAMENT_DT_ERR
@@ -205,9 +237,13 @@ class FilamentDetector:
                                         % (channel, self._channel_nums - 1))
 
             params = web_request.get_dict('info', {})
-            has_params = len(params) > 0
-            filament_info = copy.deepcopy(filament_protocol.FILAMENT_INFO_STRUCT)
+            filament_info = dict(filament_protocol.FILAMENT_INFO_STRUCT)
+            if 'CARD_UID' in params:
+                filament_info['CARD_UID'] = [int(b) for b in params.pop('CARD_UID')]
+            if 'CARD_TYPE' in params:
+                filament_info['CARD_TYPE'] = str(params.pop('CARD_TYPE'))
 
+            has_params = len(params) > 0
             if 'VENDOR' in params:
                 filament_info['VENDOR'] = str(params.pop('VENDOR'))
             if 'MAIN_TYPE' in params:
@@ -226,10 +262,15 @@ class FilamentDetector:
                 filament_info['ALPHA'] = int(params.pop('ALPHA')) & 0xFF
             if 'RGB_1' in params:
                 filament_info['RGB_1'] = int(params.pop('RGB_1')) & 0xFFFFFF
+            filament_info['COLOR_NUMS'] = 1
+            for key in ('RGB_2', 'RGB_3', 'RGB_4', 'RGB_5'):
+                if key in params:
+                    filament_info[key] = int(params.pop(key)) & 0xFFFFFF
+                    filament_info['COLOR_NUMS'] += 1
             filament_info['ARGB_COLOR'] = filament_info['ALPHA'] << 24 | filament_info['RGB_1']
 
-            if 'CARD_UID' in params:
-                filament_info['CARD_UID'] = [int(b) for b in params.pop('CARD_UID')]
+            if 'MULTI_MODE' in params:
+                filament_info['MULTI_MODE'] = int(params.pop('MULTI_MODE')) & 0xFF
             if 'SKU' in params:
                 filament_info['SKU'] = int(params.pop('SKU'))
 
@@ -237,15 +278,18 @@ class FilamentDetector:
                 raise web_request.error("unsupported fields: %s" % (', '.join(sorted(params.keys()))))
 
             filament_info['OFFICIAL'] = has_params
+            filament_info['CARD_EVENT_TIME'] = self.reactor.monotonic()
             self._state[channel] = FILAMENT_DT_STATE_IDLE
 
             ptc = self.printer.lookup_object('print_task_config', None)
             if has_params or ptc is not None and ptc.print_task_config['filament_official'][channel]:
-                self._filament_info_update(channel, filament_info, True)
+                self._filament_info_update(channel, filament_info, has_params)
+            else:
+                self._filament_info[channel] = filament_info
             web_request.send({'state': 'success'})
         except Exception as e:
             logging.error("[filament_detect] set: %s", str(e))
-            web_request.send({'state': 'error', 'message': str(e)})
+            web_request.set_error(web_request.error(str(e)))
 
     def get_all_filament_info(self):
         return self._filament_info
@@ -324,7 +368,7 @@ class FilamentDetector:
         msg = ("channel[%d] test times = %d, success times: %d\n" % (
                 channel, test_times, self._self_test_success_cnt))
         gcmd.respond_info(msg, log=False)
-        msg = ("channel[%d] vendor = %s, main_type: %s, sub_type= %s, rgba_color = %08X\n"
+        msg = ("channel[%d] vendor = %s, main_type: %s, sub_type= %s, argb_color = %08X\n"
                 % (channel,
                     self._filament_info[channel]['VENDOR'],
                     self._filament_info[channel]['MAIN_TYPE'],
@@ -350,12 +394,12 @@ class FilamentDetector:
 
     def get_status(self, eventtime=None):
         return {
-            'info': copy.deepcopy(self._filament_info),
-            'state': copy.deepcopy(self._state),
-            'config': copy.deepcopy(self._config)}
+            'info': [dict(info) for info in self._filament_info],
+            'state': list(self._state),
+            'config': dict(self._config)}
 
     def factory_reset(self):
-        self._config = copy.deepcopy(DEFAULT_FILAMENT_DT_CONFIG)
+        self._config = dict(DEFAULT_FILAMENT_DT_CONFIG)
         ret = self.printer.update_snapmaker_config_file(self._config_path, self._config, DEFAULT_FILAMENT_DT_CONFIG)
         if not ret:
             logging.error("save filament_detect config failed!")

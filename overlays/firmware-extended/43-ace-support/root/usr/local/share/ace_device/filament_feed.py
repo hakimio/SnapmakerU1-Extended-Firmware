@@ -88,6 +88,7 @@ FEED_PORT_ADC_SAMPLE_COUNT                          = 4
 FEED_PORT_ADC_REPORT_TIME                           = 0.300
 FEED_PORT_ADC_VAL_THRESHOLD                         = 0.18
 FEED_PORT_ADC_VAL_MODULE_EXIST                      = 0.9
+FEED_PORT_ADC_DEBOUNCE_COUNT                         = 2
 
 FEED_MOTOR_DIR_IDLE                                 = 0
 FEED_MOTOR_DIR_A                                    = 1
@@ -151,8 +152,8 @@ class FeedLight:
     def set_light_state(self, print_time, state, index=None, value=None):
         if state in [FEED_STA_PRELOAD_PREPARE, FEED_STA_LOAD_PREPARE, FEED_STA_UNLOAD_PREPARE,
                      FEED_STA_MANUAL_PREPARE]:
-            self.red_light.set_pwm(print_time, 0)
-            self.white_light.set_pwm(print_time, 0.2)
+            self.red_light.set_pwm(print_time, 0, FEED_MIN_TIME)
+            self.white_light.set_pwm(print_time, 0.2, FEED_MIN_TIME)
         elif state in [FEED_STA_PRELOAD_FEEDING, FEED_STA_LOAD_HOMING, FEED_STA_LOAD_PICKING,
                        FEED_STA_LOAD_HEATING, FEED_STA_LOAD_FEEDING, FEED_STA_LOAD_EXTRUDING,
                        FEED_STA_LOAD_FLUSHING, FEED_STA_UNLOAD_HOMING, FEED_STA_UNLOAD_PICKING,
@@ -161,30 +162,30 @@ class FeedLight:
                        FEED_STA_MANUAL_PICKING, FEED_STA_MANUAL_PREPARE_FINISH, FEED_STA_MANUAL_HEATING,
                        FEED_STA_MANUAL_EXTRUDING, FEED_STA_MANUAL_EXTRUDE_FINISH, FEED_STA_MANUAL_FLUSHING,
                        FEED_STA_MANUAL_FLUSH_FINISH]:
-            self.red_light.set_pwm(print_time, 0)
-            self.white_light.set_pwm(print_time, 0.5)
+            self.red_light.set_pwm(print_time, 0, FEED_MIN_TIME)
+            self.white_light.set_pwm(print_time, 0.5, FEED_MIN_TIME)
         elif state in [FEED_STA_PRELOAD_FINISH, FEED_STA_LOAD_FINISH, FEED_STA_UNLOAD_FINISH,
                        FEED_STA_MANUAL_FINISH]:
-            self.red_light.set_pwm(print_time, 0)
-            self.white_light.set_pwm(print_time, 1)
+            self.red_light.set_pwm(print_time, 0, FEED_MIN_TIME)
+            self.white_light.set_pwm(print_time, 1, FEED_MIN_TIME)
         elif state in [FEED_STA_PRELOAD_FAIL, FEED_STA_LOAD_FAIL, FEED_STA_UNLOAD_FAIL,
                        FEED_STA_MANUAL_PREPARE_FAIL, FEED_STA_MANUAL_EXTRUDE_FAIL,
                        FEED_STA_MANUAL_FLUSH_FAIL, FEED_STA_MANUAL_FAIL]:
-            self.red_light.set_pwm(print_time, 1)
-            self.white_light.set_pwm(print_time, 0)
+            self.red_light.set_pwm(print_time, 1, FEED_MIN_TIME)
+            self.white_light.set_pwm(print_time, 0, FEED_MIN_TIME)
         elif state == FEED_STA_TEST:
             if index == 'RED' and value is not None:
-                self.red_light.set_pwm(print_time, value)
+                self.red_light.set_pwm(print_time, value, FEED_MIN_TIME)
             elif index == 'WHITE' and value is not None:
-                self.white_light.set_pwm(print_time, value)
+                self.white_light.set_pwm(print_time, value, FEED_MIN_TIME)
             elif index == 'ALL' and value is not None:
-                self.red_light.set_pwm(print_time, value)
-                self.white_light.set_pwm(print_time, value)
+                self.red_light.set_pwm(print_time, value, FEED_MIN_TIME)
+                self.white_light.set_pwm(print_time, value, FEED_MIN_TIME)
             else:
                 pass
         else:
-            self.red_light.set_pwm(print_time, 0)
-            self.white_light.set_pwm(print_time, 0)
+            self.red_light.set_pwm(print_time, 0, FEED_MIN_TIME)
+            self.white_light.set_pwm(print_time, 0, FEED_MIN_TIME)
 
 class FeedPort:
     def __init__(self, printer, reactor, pin, threshold, index):
@@ -196,6 +197,8 @@ class FeedPort:
         self._filament_detected = True
         self._last_filament_detected = True
         self._port_event_callback = None
+        self._pending_state = True
+        self._stable_count = 0
 
         self.index = index
         try:
@@ -220,14 +223,23 @@ class FeedPort:
 
     def _adc_callback(self, read_time, read_value):
         self._port_adc_value = read_value
-        if (self._port_adc_value < self._threshold):
-            self._filament_detected = True
-        else:
-            self._filament_detected = False
+        current_detected = self._port_adc_value < self._threshold
 
-        if (None != self._port_event_callback and self._last_filament_detected != self._filament_detected):
-            self._last_filament_detected = self._filament_detected
-            self._port_event_callback(self._filament_detected)
+        if current_detected == self._pending_state:
+            if self._stable_count < FEED_PORT_ADC_DEBOUNCE_COUNT:
+                self._stable_count += 1
+        else:
+            self._pending_state = current_detected
+            self._stable_count = 1
+
+        if (self._stable_count >= FEED_PORT_ADC_DEBOUNCE_COUNT
+                and self._pending_state != self._filament_detected):
+            self._filament_detected = self._pending_state
+            self._stable_count = 0
+            if (self._port_event_callback is not None
+                    and self._last_filament_detected != self._filament_detected):
+                self._last_filament_detected = self._filament_detected
+                self._port_event_callback(self._filament_detected)
 
     def get_adc_value(self):
         return self._port_adc_value
@@ -517,13 +529,14 @@ class FilamentFeed:
         self._feed_load_position_x = config.getfloat('load_position_x', FEED_LOAD_POSITION_X, minval=2, maxval=265)
         self._feed_load_position_y = config.getfloat('load_position_y', FEED_LOAD_POSITION_Y, minval=2, maxval=250)
         self._feed_load_extrude_max_times = config.getint('load_extrude_max_times', FEED_LOAD_EXTRUDE_TIMES_MAX, minval=3, maxval=50)
-        preload_length = config.getfloat('preload_length', FEED_PRELOAD_LENGTH, minval=600.0, maxval=1500.0)
+        preload_length = config.getfloat('preload_length', FEED_PRELOAD_LENGTH, minval=600.0, maxval=2500.0)
         self.coil_freq_threshold_soft = config.getint('coil_freq_thershold_soft', FEED_COIL_FREQ_THERSHOLD_SOFT, minval=100)
         self.coil_freq_threshold_hard = config.getint('coil_freq_thershold_hard', FEED_COIL_FREQ_THERSHOLD_HARD, minval=100)
         self.check_wheel_data = config.getint('check_wheel_data', 1)
         self.check_coil_freq = config.getint('check_coil_freq', 1)
         if self.check_coil_freq == 0 and self.check_wheel_data == 0:
             raise Exception("check_wheel_data and check_coil_freq can not be both 0")
+        self.debug_mode = config.getint('debug_mode', 0)
 
         # other gcode cmd
         self.gcode.register_mux_command("FEED_AUTO", "MODULE",
@@ -572,6 +585,8 @@ class FilamentFeed:
 
         for ch in range(FEED_CHANNEL_NUMS):
             if extruder == self.filament_ch[ch]:
+                if self.channel_state[ch] in [FEED_STA_LOAD_FEEDING, FEED_STA_LOAD_EXTRUDING, FEED_STA_LOAD_FLUSHING]:
+                    return
                 self.reactor.register_async_callback(
                     (lambda et, c=self._do_feed, ch=ch, action=FEED_ACT_FILAMENT_RUNOUT: c(ch, action)))
                 break
@@ -645,6 +660,13 @@ class FilamentFeed:
         self._port_event_handler(detected, FEED_CHANNEL_2)
 
     def _port_event_handler(self, detected, channel):
+        if self.debug_mode != 0:
+            logging.info("[feed] port event: channel=%d, detected=%d" % (channel, detected))
+            runout_sensor_status = self.runout_sensor[channel].get_status(0)
+            feed_status = self.get_status()
+            logging.info("[feed] port event: channel=%d, runout_sensor_status=%s, feed_status=%s" % (channel, str(runout_sensor_status), str(feed_status)))
+
+
         if self.config['auto_mode'][channel] == False or \
                 self.module_exist[channel] == False:
             return
@@ -677,28 +699,24 @@ class FilamentFeed:
         homed_axes_list = self.toolhead.get_status(curtime)['homed_axes']
         return ('x' in homed_axes_list and 'y' in homed_axes_list)
 
-    def _get_filament_temp(self, channel):
+    def _get_filament_parameters(self, channel):
         print_task_config = self.printer.lookup_object('print_task_config', None)
         filament_parameters = self.printer.lookup_object('filament_parameters', None)
-        if print_task_config is None or filament_parameters is None:
-            return FEED_FILAMENT_TEMP_DEFAULT
+        extruder_obj = self.printer.lookup_object("extruder", None)
+        if self.filament_ch[channel] != 0:
+            extruder_obj = self.printer.lookup_object(f"extruder{self.filament_ch[channel]}", None)
+        if print_task_config is None or filament_parameters is None or extruder_obj is None:
+            return None
 
         status = print_task_config.get_status()
-        return filament_parameters.get_load_temp(
+        filament_parameters = filament_parameters.get_filament_parameters(
                 status['filament_vendor'][self.filament_ch[channel]],
                 status['filament_type'][self.filament_ch[channel]],
-                status['filament_sub_type'][self.filament_ch[channel]])
-    def _get_filament_soft(self, channel):
-        print_task_config = self.printer.lookup_object('print_task_config', None)
-        filament_parameters = self.printer.lookup_object('filament_parameters', None)
-        if print_task_config is None or filament_parameters is None:
-            return False
+                status['filament_sub_type'][self.filament_ch[channel]],
+                extruder_obj.nozzle_diameter,
+                extruder_obj.nozzle_volume_type)
 
-        status = print_task_config.get_status()
-        return filament_parameters.get_is_soft(
-                status['filament_vendor'][self.filament_ch[channel]],
-                status['filament_type'][self.filament_ch[channel]],
-                status['filament_sub_type'][self.filament_ch[channel]])
+        return filament_parameters
 
     def _hang_neutral(self, channel):
         self.reactor.pause(self.reactor.monotonic() + 0.105)
@@ -767,8 +785,14 @@ class FilamentFeed:
         self.channel_error[ch] = FEED_OK
         self.exception_code[ch] = 0
 
-        filament_feed_temp = self._get_filament_temp(ch)
-        filament_soft = self._get_filament_soft(ch)
+        filament_parameters = self._get_filament_parameters(ch)
+        filament_load_temp = FEED_FILAMENT_TEMP_DEFAULT
+        filament_unload_temp = FEED_FILAMENT_TEMP_DEFAULT
+        filament_soft = False
+        if filament_parameters != None:
+            filament_load_temp = filament_parameters['load_temp']
+            filament_unload_temp = filament_parameters['unload_temp']
+            filament_soft = filament_parameters['is_soft']
 
         motor_dir = FEED_MOTOR_DIR_A
         if ch == FEED_CHANNEL_2:
@@ -974,12 +998,15 @@ class FilamentFeed:
                     self.exception_code[ch] = 30
                     self.manual_feeding[ch] = False
                     self.channel_error_state[ch] = FEED_STA_NONE
+                    is_last_preload_normal = bool(self.channel_state[ch] == FEED_STA_PRELOAD_FINISH)
                     self._set_channel_state(ch, FEED_STA_LOAD_PREPARE, True)
 
                     if self._port[ch].get_filament_detected() == False:
                         self.channel_error[ch] = FEED_ERR_NO_FILAMENT
                         self.exception_code[ch] = 33
                         raise ValueError('logic error!')
+
+                    self.gcode.run_script_from_command("M104 S%d T%d A0\r\n" % (filament_load_temp - 70, self.filament_ch[ch]))
 
                     # home
                     try:
@@ -999,6 +1026,11 @@ class FilamentFeed:
                     except:
                         self.channel_error[ch] = FEED_ERR_MOVE_SWITCH
                         raise
+
+                    if is_last_preload_normal:
+                        self.gcode.run_script_from_command("M104 S%d\r\n" % (filament_load_temp))
+                    else:
+                        self.gcode.run_script_from_command("M104 S%d\r\n" % (filament_load_temp - 50))
 
                     # feed filament
                     self._set_channel_state(ch, FEED_STA_LOAD_FEEDING)
@@ -1109,7 +1141,7 @@ class FilamentFeed:
                             self._hang_neutral(ch)
                             raise ValueError('logic error!')
 
-                    self.gcode.run_script_from_command("M104 S%d\r\n" % (filament_feed_temp))
+                    self.gcode.run_script_from_command("M104 S%d\r\n" % (filament_load_temp))
                     try:
                         self.toolhead.wait_moves()
                         self.gcode.run_script_from_command("MOVE_TO_DISCARD_FILAMENT_POSITION\r\n")
@@ -1121,7 +1153,7 @@ class FilamentFeed:
                     # heating
                     self._set_channel_state(ch, FEED_STA_LOAD_HEATING)
                     try:
-                        self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_feed_temp))
+                        self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_load_temp))
                     except:
                         self.channel_error[ch] = FEED_ERR_HEAT
                         raise
@@ -1251,10 +1283,8 @@ class FilamentFeed:
                     self._set_channel_state(ch, FEED_STA_LOAD_FLUSHING)
                     try:
                         self.toolhead.wait_moves()
-                        if hasattr(self.toolhead.get_extruder(), 'nozzle_diameter'):
-                            self.gcode.run_script_from_command("INNER_FLUSH_FILAMENT TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" % (filament_feed_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
-                        else:
-                            self.gcode.run_script_from_command("INNER_FLUSH_FILAMENT TEMP=%d SOFT=%d\r\n" % (filament_feed_temp, int(filament_soft)))
+                        self.gcode.run_script_from_command("INNER_FLUSH_FILAMENT TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" %
+                                            (filament_load_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
                         self.toolhead.wait_moves()
                     except:
                         self.channel_error[ch] = FEED_ERR_CUSTOM_GCODE
@@ -1327,7 +1357,7 @@ class FilamentFeed:
                         # heat
                         try:
                             self._set_channel_state(ch, FEED_STA_UNLOAD_HEATING)
-                            self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_feed_temp))
+                            self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_unload_temp))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_HEAT
@@ -1355,10 +1385,8 @@ class FilamentFeed:
                         try:
                             self._set_channel_state(ch, FEED_STA_UNLOAD_DOING)
                             self.toolhead.wait_moves()
-                            if hasattr(self.toolhead.get_extruder(), 'nozzle_diameter'):
-                                self.gcode.run_script_from_command("INNER_FILAMENT_UNLOAD TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" % (filament_feed_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
-                            else:
-                                self.gcode.run_script_from_command("INNER_FILAMENT_UNLOAD TEMP=%d SOFT=%d\r\n" % (filament_feed_temp, int(filament_soft)))
+                            self.gcode.run_script_from_command("INNER_FILAMENT_UNLOAD TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n"
+                                                            % (filament_unload_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_CUSTOM_GCODE
@@ -1424,7 +1452,7 @@ class FilamentFeed:
                         # heat
                         try:
                             self._set_channel_state(ch, FEED_STA_UNLOAD_HEATING)
-                            self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_feed_temp))
+                            self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_unload_temp))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_HEAT
@@ -1433,10 +1461,8 @@ class FilamentFeed:
                         try:
                             self._set_channel_state(ch, FEED_STA_UNLOAD_DOING)
                             self.toolhead.wait_moves()
-                            if hasattr(self.toolhead.get_extruder(), 'nozzle_diameter'):
-                                self.gcode.run_script_from_command("INNER_FILAMENT_UNLOAD TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" % (filament_feed_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
-                            else:
-                                self.gcode.run_script_from_command("INNER_FILAMENT_UNLOAD TEMP=%d SOFT=%d\r\n" % (filament_feed_temp, int(filament_soft)))
+                            self.gcode.run_script_from_command("INNER_FILAMENT_UNLOAD TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n"
+                                                            % (filament_unload_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_CUSTOM_GCODE
@@ -1518,7 +1544,7 @@ class FilamentFeed:
                         # heat
                         try:
                             self._set_channel_state(ch, FEED_STA_MANUAL_HEATING, True)
-                            self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_feed_temp))
+                            self.gcode.run_script_from_command("M109 S%d\r\n" % (filament_load_temp))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_HEAT
@@ -1528,10 +1554,8 @@ class FilamentFeed:
                         try:
                             self._set_channel_state(ch, FEED_STA_MANUAL_EXTRUDING)
                             self.toolhead.wait_moves()
-                            if hasattr(self.toolhead.get_extruder(), 'nozzle_diameter'):
-                                self.gcode.run_script_from_command("INNER_MANUAL_FEED_STAGE_EXTRUDE TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" % (filament_feed_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
-                            else:
-                                self.gcode.run_script_from_command("INNER_MANUAL_FEED_STAGE_EXTRUDE TEMP=%d SOFT=%d\r\n" % (filament_feed_temp, int(filament_soft)))
+                            self.gcode.run_script_from_command("INNER_MANUAL_FEED_STAGE_EXTRUDE TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" %
+                                                               (filament_load_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_CUSTOM_GCODE
@@ -1555,10 +1579,8 @@ class FilamentFeed:
                         try:
                             self.toolhead.wait_moves()
                             self._set_channel_state(ch, FEED_STA_MANUAL_FLUSHING, True)
-                            if hasattr(self.toolhead.get_extruder(), 'nozzle_diameter'):
-                                self.gcode.run_script_from_command("INNER_MANUAL_FEED_STAGE_FLUSH TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" % (filament_feed_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
-                            else:
-                                self.gcode.run_script_from_command("INNER_MANUAL_FEED_STAGE_FLUSH TEMP=%d SOFT=%d\r\n" % (filament_feed_temp, int(filament_soft)))
+                            self.gcode.run_script_from_command("INNER_MANUAL_FEED_STAGE_FLUSH TEMP=%d SOFT=%d NOZZLE_DIAMETER=%f\r\n" %
+                                                (filament_load_temp, int(filament_soft), self.toolhead.get_extruder().nozzle_diameter))
                             self.toolhead.wait_moves()
                         except:
                             self.channel_error[ch] = FEED_ERR_CUSTOM_GCODE
@@ -1781,14 +1803,20 @@ class FilamentFeed:
             stage = stage.lower()
         is_printing = gcmd.get_int('PRINTING', 0, minval=0, maxval=1)
         need_save = gcmd.get_int('SAVE', 1, minval=0, maxval=1)
+        restore_temp_from_cmd = gcmd.get_float('RESTORE_TEMP', None)
 
         raw_msg = None
         msg = None
 
         logging.info("[feed] FEED_AUTO %s", gcmd.get_raw_command_parameters())
+        logging.info(f"[feed] current state: {self.get_status()}")
+
         filament_entangle_detect = self.printer.lookup_object(
                 f'filament_entangle_detect e{self.filament_ch[channel]}_filament', None)
         machine_state_manager = self.printer.lookup_object('machine_state_manager', None)
+        extruder_obj = self.printer.lookup_object("extruder", None)
+        if self.filament_ch[channel] != 0:
+            extruder_obj = self.printer.lookup_object(f"extruder{self.filament_ch[channel]}", None)
         if machine_state_manager is not None:
             machine_sta = machine_state_manager.get_status()
             if str(machine_sta["main_state"]) not in ["IDLE", "PRINTING", "AUTO_LOAD", "AUTO_UNLOAD" ]:
@@ -1838,10 +1866,15 @@ class FilamentFeed:
             if self.runout_sensor[channel] is None or self.runout_sensor[channel].get_status(0)['enabled'] == False:
                 return
 
+            last_temp = 0
+            need_restore_temp = False
+            if extruder_obj is not None:
+                last_temp = extruder_obj.heater.target_temp
             try:
                 if machine_state_manager is not None:
                     machine_sta = machine_state_manager.get_status()
                     if str(machine_sta["main_state"]) == "PRINTING":
+                        need_restore_temp = True
                         if str(machine_sta["action_code"]) != "PRINT_RESUMING" and str(machine_sta["action_code"]) != "PRINT_REPLENISHING":
                             self.gcode.run_script_from_command("SET_ACTION_CODE ACTION=PRINT_AUTO_FEEDING")
                     else:
@@ -1856,6 +1889,11 @@ class FilamentFeed:
                 if self._is_keep_raw_error_info(self.channel_error[channel]):
                     raise
             finally:
+                if need_restore_temp == True:
+                    if restore_temp_from_cmd is not None:
+                        self.gcode.run_script_from_command(f"M104 S{restore_temp_from_cmd} T{self.filament_ch[channel]} A0")
+                    else:
+                        self.gcode.run_script_from_command(f"M104 S{last_temp} T{self.filament_ch[channel]} A0")
                 if filament_entangle_detect is not None:
                     filament_entangle_detect.skip_entangle_check(False)
                 if machine_state_manager is not None:
@@ -1887,12 +1925,17 @@ class FilamentFeed:
             return
 
         if need_to_unload == True:
+            last_temp = 0
+            need_restore_temp = False
+            if extruder_obj is not None:
+                last_temp = extruder_obj.heater.target_temp
             try:
                 if filament_entangle_detect is not None:
                     filament_entangle_detect.skip_entangle_check(True)
                 if machine_state_manager is not None:
                     machine_sta = machine_state_manager.get_status()
                     if str(machine_sta["main_state"]) == "PRINTING":
+                        need_restore_temp = True
                         self.gcode.run_script_from_command("SET_ACTION_CODE ACTION=PRINT_AUTO_UNLOADING")
                     else:
                         self.gcode.run_script_from_command("SET_MAIN_STATE MAIN_STATE=AUTO_UNLOAD ACTION=AUTO_UNLOADING")
@@ -1918,6 +1961,11 @@ class FilamentFeed:
                         else:
                             self.gcode.run_script_from_command("SET_MAIN_STATE MAIN_STATE=IDLE ACTION=IDLE")
             finally:
+                if need_restore_temp == True:
+                    if restore_temp_from_cmd is not None:
+                        self.gcode.run_script_from_command(f"M104 S{restore_temp_from_cmd} T{self.filament_ch[channel]} A0")
+                    else:
+                        self.gcode.run_script_from_command(f"M104 S{last_temp} T{self.filament_ch[channel]} A0")
                 if filament_entangle_detect is not None:
                     filament_entangle_detect.skip_entangle_check(False)
 
@@ -1958,11 +2006,19 @@ class FilamentFeed:
         filament_entangle_detect = self.printer.lookup_object(
                 f'filament_entangle_detect e{self.filament_ch[channel]}_filament', None)
         machine_state_manager = self.printer.lookup_object('machine_state_manager', None)
+        extruder_obj = self.printer.lookup_object("extruder", None)
+        if self.filament_ch[channel] != 0:
+            extruder_obj = self.printer.lookup_object(f"extruder{self.filament_ch[channel]}", None)
         if machine_state_manager is not None:
             machine_sta = machine_state_manager.get_status()
             if str(machine_sta["main_state"]) not in ["IDLE", "PRINTING", "MANUAL_LOAD"]:
                 raise gcmd.error('[feed][manual] channel[%d] machine main state error: %s\n'
                                  % (channel, str(machine_sta["main_state"])))
+
+        last_temp = 0
+        need_restore_temp = False
+        if extruder_obj is not None:
+            last_temp = extruder_obj.heater.target_temp
 
         try:
             if filament_entangle_detect is not None:
@@ -1971,6 +2027,8 @@ class FilamentFeed:
                 machine_sta = machine_state_manager.get_status()
                 if str(machine_sta["main_state"]) != "PRINTING":
                     self.gcode.run_script_from_command("SET_MAIN_STATE MAIN_STATE=MANUAL_LOAD ACTION=MANUAL_LOADING")
+                else:
+                    need_restore_temp = True
             self._do_feed(channel, FEED_ACT_MANUAL_FEED, stage)
         except Exception as e:
             if machine_state_manager is not None:
@@ -1989,6 +2047,8 @@ class FilamentFeed:
                     if str(machine_sta["main_state"]) != "PRINTING":
                         self.gcode.run_script_from_command("SET_MAIN_STATE MAIN_STATE=IDLE ACTION=IDLE")
         finally:
+            if need_restore_temp == True:
+                self.gcode.run_script_from_command(f"M104 S{last_temp} T{self.filament_ch[channel]} A0")
             if filament_entangle_detect is not None:
                 filament_entangle_detect.skip_entangle_check(False)
 
