@@ -673,7 +673,7 @@ class AceDevice:
         # Don't touch assist while the device has an explicit feed/rollback
         # in flight, and don't try to assist an empty slot. Errors are
         # handled by _handle_slot_error -- nothing to do here.
-        if slot_status in ('feeding', 'rollback', 'empty'):
+        if slot_status in ('feeding', 'rollback', 'unwinding', 'empty'):
             return
         if slot_status in ACE_ERROR_STATUSES:
             return
@@ -1253,17 +1253,24 @@ class AceDevice:
 
         Restart assist immediately -- sending stop_feed_assist to a slot in
         assist_error does not clear the error; only a new start_*_assist does.
-        If printing, always restart feed assist. Otherwise pick the mode based
-        on current extruder velocity: positive -> feed, negative -> unwind,
-        zero -> feed.
+        If printing, always restart feed assist. Otherwise follow the extruder,
+        or keep the mode if the extruder is not moving.
         """
+        prev_mode = self._assist_mode_per_slot.get(idx, 'feed')
+        last_extrusion = self._last_extrusion_times.get(idx)
         self._clear_assist_tracking(idx)
 
         if self._printing:
             mode = 'feed'
         else:
             velocity = self._get_extruder_velocity()
-            mode = 'unwind' if velocity < 0 else 'feed'
+            if abs(velocity) < self._VELOCITY_IDLE_THRESHOLD:
+                mode = prev_mode
+            else:
+                mode = 'unwind' if velocity < 0 else 'feed'
+            # Without this the idle timeout would never stop the assist
+            self._last_extrusion_times[idx] = (
+                last_extrusion or self.reactor.monotonic())
 
         logging.info("ACE: slot %d assist_error -- restarting as %s "
                      "(printing=%s)", idx, mode, self._printing)
