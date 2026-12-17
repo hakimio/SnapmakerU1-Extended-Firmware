@@ -1,0 +1,338 @@
+Take the filament state from the ACE, unless `enable_feeder_mode` is set.
+--- rootfs.original/filament_feed.py
++++ rootfs/filament_feed.py
+@@ -188,7 +188,7 @@
+             self.white_light.set_pwm(print_time, 0, FEED_MIN_TIME)
+ 
+ class FeedPort:
+-    def __init__(self, printer, reactor, pin, threshold):
++    def __init__(self, printer, reactor, pin, threshold, index):
+         self.reactor = reactor
+         ppins = printer.lookup_object('pins')
+         self._port = ppins.setup_pin('adc', pin)
+@@ -200,6 +200,11 @@
+         self._pending_state = True
+         self._stable_count = 0
+ 
++        self.index = index
++        try:
++            self.ace_device = printer.lookup_object('ace_device')
++        except Exception:
++            self.ace_device = None
+         self._port.setup_adc_sample(FEED_PORT_ADC_SAMPLE_TIME, FEED_PORT_ADC_SAMPLE_COUNT)
+         self._port.setup_adc_callback(FEED_PORT_ADC_REPORT_TIME, self._adc_callback)
+ 
+@@ -239,7 +244,10 @@
+         return self._port_adc_value
+ 
+     def get_filament_detected(self):
+-        return self._filament_detected
++        if self.ace_device is not None and not self.ace_device.feeder_mode():
++            return self.ace_device.get_filament_detect(self.index)
++        else:
++            return self._filament_detected
+ 
+ class FeedTachometer:
+     def __init__(self, printer, pin, ppr, sample_time, poll_time):
+@@ -378,6 +386,10 @@
+         self.reactor = self.printer.get_reactor()
+         self.gcode = self.printer.lookup_object('gcode')
+         self.module_name = config.get_name().split()[1]
++        try:
++            self.ace_device = self.printer.lookup_object('ace_device')
++        except Exception:
++            self.ace_device = None
+ 
+         self.channel_active = None
+         self.channel_state = [FEED_STA_NONE] * FEED_CHANNEL_NUMS
+@@ -424,12 +436,12 @@
+         self._port = []
+         tmp_pin = config.get('port_ch_1_pin')
+         threshold = config.getfloat('port_ch_1_threshold')
+-        tmp_obj = FeedPort(self.printer, self.reactor, tmp_pin, threshold)
++        tmp_obj = FeedPort(self.printer, self.reactor, tmp_pin, threshold, self.filament_ch[0])
+         tmp_obj.register_cb_2_port_event(self._port_ch1_event_handler)
+         self._port.append(tmp_obj)
+         tmp_pin = config.get('port_ch_2_pin')
+         threshold = config.getfloat('port_ch_2_threshold')
+-        tmp_obj = FeedPort(self.printer, self.reactor, tmp_pin, threshold)
++        tmp_obj = FeedPort(self.printer, self.reactor, tmp_pin, threshold, self.filament_ch[1])
+         tmp_obj.register_cb_2_port_event(self._port_ch2_event_handler)
+         self._port.append(tmp_obj)
+         self.gcode.register_mux_command("FEED_PORT", "MODULE",
+@@ -556,6 +568,10 @@
+         self.toolhead = self.printer.lookup_object('toolhead')
+         self.gcode_move = self.printer.lookup_object('gcode_move')
+         self.exception_manager = self.printer.lookup_object('exception_manager', None)
++        try:
++            self.ace_device = self.printer.lookup_object('ace_device')
++        except Exception:
++            self.ace_device = None
+         self.reactor.update_timer(self._check_init_state_timer,
+                                   self.reactor.monotonic() + 2 * FEED_PORT_ADC_REPORT_TIME)
+ 
+@@ -575,7 +591,7 @@
+         self.reactor.unregister_timer(self._check_init_state_timer)
+ 
+         for ch in range(FEED_CHANNEL_NUMS):
+-            if self._port[ch].get_adc_value() < FEED_PORT_ADC_VAL_MODULE_EXIST:
++            if self._port[ch].get_adc_value() < FEED_PORT_ADC_VAL_MODULE_EXIST or (self.ace_device is not None and not self.ace_device.feeder_mode()):
+                 self.module_exist[ch] = True
+             else:
+                 self.module_exist[ch] = False
+@@ -857,11 +873,13 @@
+                             arrive_runout_sensor = self.runout_sensor[ch].get_status(0)['filament_detected']
+                             if arrive_runout_sensor == True or preload_duty >= 1.0:
+                                 break
+-                            preload_duty = min(1.0, preload_duty + 0.1)
+-                        if arrive_runout_sensor == False and preload_duty < 1.0:
+-                            self.motor.run(motor_dir, 1.0)
+-                            self.reactor.pause(self.reactor.monotonic() + 0.2)
+-                            arrive_runout_sensor = self.runout_sensor[ch].get_status(0)['filament_detected']
++                            if self.ace_device is None:
++                                preload_duty = min(1.0, preload_duty + 0.1)
++                        if self.ace_device is None:
++                            if arrive_runout_sensor == False and preload_duty < 1.0:
++                                self.motor.run(motor_dir, 1.0)
++                                self.reactor.pause(self.reactor.monotonic() + 0.2)
++                                arrive_runout_sensor = self.runout_sensor[ch].get_status(0)['filament_detected']
+                     logging.info("[feed_preload] extruder[%d], duty:%f, ", self.filament_ch[ch], preload_duty)
+ 
+                     motor_speed = 0
+@@ -892,29 +910,6 @@
+                                     (wheel_cnt_b_2 - wheel_cnt_b_1) / self.wheel_2[ch].ppr > self._feed_preload_counts:
+                                 self.channel_error[ch] = FEED_OK
+                                 break
+-                            if motor_speed < FEED_PRELOAD_MOTOR_MIN_SPEED:
+-                                logging.info("[feed_preload] extruder[%d], motor speed error, motor_speed:%d",
+-                                             self.filament_ch[ch], motor_speed)
+-                                if motor_speed_err_max > 0:
+-                                    motor_speed_err_max -= 1
+-                                else:
+-                                    self.channel_error[ch] = FEED_ERR_MOTOR_SPEED
+-                                    self.exception_code[ch] = 11
+-                                    break
+-                            else:
+-                                motor_speed_err_max = FEED_PRELOAD_MOTOR_ERR_CNT_MAX
+-                            if wheel_speed_a * FEED_MOTOR_REDUCTION_R < motor_speed * (1 - FEED_MOTOR_SLIP_RATE) and \
+-                                wheel_speed_b * FEED_MOTOR_REDUCTION_R < motor_speed * (1 - FEED_MOTOR_SLIP_RATE):
+-                                logging.info("[feed_preload] extruder[%d], wheel speed error, wheel_speed_a:%d, wheel_speed_b:%d, motor_speed:%d",
+-                                             self.filament_ch[ch], wheel_speed_a, wheel_speed_b, motor_speed)
+-                                if wheel_speed_err_max > 0:
+-                                    wheel_speed_err_max -= 1
+-                                else:
+-                                    self.channel_error[ch] = FEED_ERR_WHEEL_SPEED
+-                                    self.exception_code[ch] = 12
+-                                    break
+-                            else:
+-                                wheel_speed_err_max = FEED_PRELOAD_WHEEL_ERR_CNT_MAX
+                             if systime_2 - systime_1 > FEED_PRELOAD_TIMEOUT_TIME:
+                                 self.channel_error[ch] = FEED_ERR_TIMEOUT
+                                 self.exception_code[ch] = 14
+@@ -1026,65 +1021,77 @@
+                         one_step_cnt = self.wheel[ch].ppr * 2.0 * 10.0 / FEED_WHEEL_CIRCUMFERENCE
+ 
+                         while 1:
+-                            wheel_cnt_a_1 = self.wheel[ch].get_counts()
+-                            wheel_cnt_b_1 = self.wheel_2[ch].get_counts()
+-                            motor_cnt_1 = self.motor_tachometer.get_counts()
+-                            self.motor.run_one_cycle(motor_dir, duty, period)
+-                            self.reactor.pause(self.reactor.monotonic() + 0.105)
+-                            systime_2 = self.reactor.monotonic()
+-                            motor_cnt_2 = self.motor_tachometer.get_counts()
+-                            wheel_cnt_a_2 = self.wheel[ch].get_counts()
+-                            wheel_cnt_b_2 = self.wheel_2[ch].get_counts()
+-                            port_detect = self._port[ch].get_filament_detected()
+-                            runout_detect = self.runout_sensor[ch].get_status(0)['filament_detected']
+-                            logging.info("[feed_loading] phase2: duty:%f, period:%f, "
+-                                         "wheel, cnt_a_0:%d, cnt_a_1:%d, cnt_a_2:%d, cnt_b_0:%d, cnt_b_1:%d, cnt_b_2:%d, cnterr:%d, "
+-                                         "motor, cnt_0:%d, cnt_1:%d, cnt_2:%d, cnterr:%d",
+-                                         duty, period,
+-                                         wheel_cnt_a_0, wheel_cnt_a_1, wheel_cnt_a_2, wheel_cnt_b_0, wheel_cnt_b_1, wheel_cnt_b_2, wheel_err_max_cnt,
+-                                         motor_cnt_1, motor_cnt_2, motor_cnt_2 - motor_cnt_1, motor_err_max_cnt)
+-                            if runout_detect == True:
+-                                self.channel_error[ch] = FEED_OK
+-                                break
+-                            if port_detect == False:
+-                                self.channel_error[ch] = FEED_ERR_NO_FILAMENT
+-                                self.exception_code[ch] = 33
+-                                break
+-                            if systime_2 - systime_0 > FEED_LOAD_TIMEOUT_TIME:
+-                                self.channel_error[ch] = FEED_ERR_TIMEOUT
+-                                self.exception_code[ch] = 34
+-                                break
+-                            if (wheel_cnt_a_2 - wheel_cnt_a_0) / self.wheel[ch].ppr > self._feed_load_counts_max or \
+-                                    (wheel_cnt_b_2 - wheel_cnt_b_0) / self.wheel_2[ch].ppr > self._feed_load_counts_max:
+-                                self.channel_error[ch] = FEED_ERR_DISTANCE
+-                                self.exception_code[ch] = 35
+-                                break
+-                            if wheel_cnt_a_2 - wheel_cnt_a_1 < 1 and wheel_cnt_b_2 - wheel_cnt_b_1 < 1:
+-                                wheel_err_max_cnt -= 1
+-                                if wheel_err_max_cnt <= 0:
+-                                    self.channel_error[ch] = FEED_ERR_WHEEL_SPEED
+-                                    self.exception_code[ch] = 32
++                            if self.ace_device is not None and not self.ace_device.feeder_mode():
++                                self.reactor.pause(self.reactor.monotonic() + 0.105)
++                                port_detect = self._port[ch].get_filament_detected()
++                                runout_detect = self.runout_sensor[ch].get_status(0)['filament_detected']
++                                if runout_detect == True:
++                                    self.channel_error[ch] = FEED_OK
+                                     break
+-                            else:
+-                                wheel_err_max_cnt = FEED_LOAD_WHEEL_ERR_CNT_MAX
+-                            if motor_cnt_2 - motor_cnt_1 < 1:
+-                                motor_err_max_cnt -= 1
+-                                if motor_err_max_cnt <= 0:
+-                                    self.channel_error[ch] = FEED_ERR_MOTOR_SPEED
+-                                    self.exception_code[ch] = 31
++                                if port_detect == False:
++                                    self.channel_error[ch] = FEED_ERR_NO_FILAMENT
++                                    self.exception_code[ch] = 33
+                                     break
+                             else:
+-                                motor_err_max_cnt = FEED_LOAD_MOTOR_ERR_CNT_MAX
+-
+-                            if wheel_cnt_a_2 - wheel_cnt_a_1 > one_step_cnt or wheel_cnt_b_2 - wheel_cnt_b_1 > one_step_cnt:
+-                                if duty > 0.7:
+-                                    duty = max(0.7, duty - 0.1)
+-                                period = max(0.09, period - 0.01)
+-                            elif wheel_cnt_a_2 - wheel_cnt_a_1 < one_step_cnt and wheel_cnt_b_2 - wheel_cnt_b_1 < one_step_cnt:
+-                                if duty < 1.0:
+-                                    duty = min(1.0, duty + 0.1)
++                                wheel_cnt_a_1 = self.wheel[ch].get_counts()
++                                wheel_cnt_b_1 = self.wheel_2[ch].get_counts()
++                                motor_cnt_1 = self.motor_tachometer.get_counts()
++                                self.motor.run_one_cycle(motor_dir, duty, period)
++                                self.reactor.pause(self.reactor.monotonic() + 0.105)
++                                systime_2 = self.reactor.monotonic()
++                                motor_cnt_2 = self.motor_tachometer.get_counts()
++                                wheel_cnt_a_2 = self.wheel[ch].get_counts()
++                                wheel_cnt_b_2 = self.wheel_2[ch].get_counts()
++                                port_detect = self._port[ch].get_filament_detected()
++                                runout_detect = self.runout_sensor[ch].get_status(0)['filament_detected']
++                                logging.info("[feed_loading] phase2: duty:%f, period:%f, "
++                                             "wheel, cnt_a_0:%d, cnt_a_1:%d, cnt_a_2:%d, cnt_b_0:%d, cnt_b_1:%d, cnt_b_2:%d, cnterr:%d, "
++                                             "motor, cnt_0:%d, cnt_1:%d, cnt_2:%d, cnterr:%d",
++                                             duty, period,
++                                             wheel_cnt_a_0, wheel_cnt_a_1, wheel_cnt_a_2, wheel_cnt_b_0, wheel_cnt_b_1, wheel_cnt_b_2, wheel_err_max_cnt,
++                                             motor_cnt_1, motor_cnt_2, motor_cnt_2 - motor_cnt_1, motor_err_max_cnt)
++                                if runout_detect == True:
++                                    self.channel_error[ch] = FEED_OK
++                                    break
++                                if port_detect == False:
++                                    self.channel_error[ch] = FEED_ERR_NO_FILAMENT
++                                    self.exception_code[ch] = 33
++                                    break
++                                if systime_2 - systime_0 > FEED_LOAD_TIMEOUT_TIME:
++                                    self.channel_error[ch] = FEED_ERR_TIMEOUT
++                                    self.exception_code[ch] = 34
++                                    break
++                                if (wheel_cnt_a_2 - wheel_cnt_a_0) / self.wheel[ch].ppr > self._feed_load_counts_max or \
++                                        (wheel_cnt_b_2 - wheel_cnt_b_0) / self.wheel_2[ch].ppr > self._feed_load_counts_max:
++                                    self.channel_error[ch] = FEED_ERR_DISTANCE
++                                    self.exception_code[ch] = 35
++                                    break
++                                if wheel_cnt_a_2 - wheel_cnt_a_1 < 1 and wheel_cnt_b_2 - wheel_cnt_b_1 < 1:
++                                    wheel_err_max_cnt -= 1
++                                    if wheel_err_max_cnt <= 0:
++                                        self.channel_error[ch] = FEED_ERR_WHEEL_SPEED
++                                        self.exception_code[ch] = 32
++                                        break
+                                 else:
+-                                    period = min(0.120, period + 0.01)
++                                    wheel_err_max_cnt = FEED_LOAD_WHEEL_ERR_CNT_MAX
++                                if motor_cnt_2 - motor_cnt_1 < 1:
++                                    motor_err_max_cnt -= 1
++                                    if motor_err_max_cnt <= 0:
++                                        self.channel_error[ch] = FEED_ERR_MOTOR_SPEED
++                                        self.exception_code[ch] = 31
++                                        break
++                                else:
++                                    motor_err_max_cnt = FEED_LOAD_MOTOR_ERR_CNT_MAX
++
++                                if wheel_cnt_a_2 - wheel_cnt_a_1 > one_step_cnt or wheel_cnt_b_2 - wheel_cnt_b_1 > one_step_cnt:
++                                    if duty > 0.7:
++                                        duty = max(0.7, duty - 0.1)
++                                    period = max(0.09, period - 0.01)
++                                elif wheel_cnt_a_2 - wheel_cnt_a_1 < one_step_cnt and wheel_cnt_b_2 - wheel_cnt_b_1 < one_step_cnt:
++                                    if duty < 1.0:
++                                        duty = min(1.0, duty + 0.1)
++                                    else:
++                                        period = min(0.120, period + 0.01)
+ 
+                         if self.channel_error[ch] != FEED_OK:
+                             self._hang_neutral(ch)
+@@ -1562,17 +1569,29 @@
+                     # The delay here is for the convenience of updating the status to the client
+                     self.reactor.pause(self.reactor.monotonic() + 0.26)
+                     self._set_channel_state(ch, FEED_STA_LOAD_FINISH, True)
+-
+-                    if self.runout_sensor[ch] is not None and \
+-                            self.runout_sensor[ch].get_status(0)['enabled'] == True and \
+-                            self.runout_sensor[ch].get_status(0)['filament_detected'] == False:
+-                        if self.module_exist[ch] == True and self.config['auto_mode'][ch] == True:
+-                            if self._port[ch].get_filament_detected() == False:
+-                                self._set_channel_state(ch, FEED_STA_WAIT_INSERT, True)
+-                            else:
+-                                self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH, True)
++                    if self.module_exist[ch] == True and self.config['auto_mode'][ch] == True:
++                        if self._port[ch].get_filament_detected() == False:
++                            self._set_channel_state(ch, FEED_STA_WAIT_INSERT)
+                         else:
+-                            self._set_channel_state(ch, FEED_STA_NONE, True)
++                            if self.ace_device is not None and not self.ace_device.feeder_mode():
++                                if self.runout_sensor[ch] is not None and \
++                                        self.runout_sensor[ch].get_status(0)['enabled'] == True and \
++                                        self.runout_sensor[ch].get_status(0)['filament_detected'] == True:
++                                    self._set_channel_state(ch, FEED_STA_LOAD_FINISH, True)
++                                else:
++                                    self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH)
++                            else:
++
++                                if self.runout_sensor[ch] is not None and \
++                                        self.runout_sensor[ch].get_status(0)['enabled'] == True and \
++                                        self.runout_sensor[ch].get_status(0)['filament_detected'] == False:
++                                    if self.module_exist[ch] == True and self.config['auto_mode'][ch] == True:
++                                        if self._port[ch].get_filament_detected() == False:
++                                            self._set_channel_state(ch, FEED_STA_WAIT_INSERT, True)
++                                        else:
++                                            self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH, True)
++                                    else:
++                                        self._set_channel_state(ch, FEED_STA_NONE, True)
+ 
+ 
+                 elif stage == FEED_MANUAL_STAGE_CANCEL:
+@@ -1653,6 +1672,10 @@
+ 
+         adc_value = self._port[channel].get_adc_value()
+         present = None
++        if self.ace_device is not None and not self.ace_device.feeder_mode():
++            present = "not detected"
++            return
++
+         if (self._port[channel].get_filament_detected()):
+             present = "detected"
+         else:
+@@ -1772,12 +1795,18 @@
+         if need_to_load == True:
+             if self.channel_state[channel] == FEED_STA_LOAD_FINISH and self.channel_error[channel] == FEED_OK:
+                 return
++            if self.ace_device is not None and not self.ace_device.feeder_mode():
++                if is_printing == 1:
++                    return
++                if self.config['auto_mode'][channel] == False:
++                    return
++            else:
++                if is_printing == 1 and self._port[channel].get_filament_detected() == False:
++                    return
+ 
+-            if is_printing == 1 and self._port[channel].get_filament_detected() == False:
+-                return
++                if self.module_exist[channel] == False or self.config['auto_mode'][channel] == False:
++                    return
+ 
+-            if self.module_exist[channel] == False or self.config['auto_mode'][channel] == False:
+-                return
+ 
+             if self.runout_sensor[channel] is None or self.runout_sensor[channel].get_status(0)['enabled'] == False:
+                 return

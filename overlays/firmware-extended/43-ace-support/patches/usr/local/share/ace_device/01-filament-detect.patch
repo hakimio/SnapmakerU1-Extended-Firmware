@@ -1,0 +1,29 @@
+Ignore the U1 RFID readers when `disable_u1_rfid` is set.
+--- rootfs.original/filament_detect.py
++++ rootfs/filament_detect.py
+@@ -45,6 +45,7 @@
+         self.filament_feed_objects = None
+         self._fm175xx_reader = None
+         self._self_test_success_cnt = 0
++        self.ace_device = None
+ 
+         gcode = self.printer.lookup_object('gcode')
+         gcode.register_command('FILAMENT_DT_QUERY', self.cmd_FILAMENT_DT_QUERY)
+@@ -62,6 +63,7 @@
+ 
+     def _ready(self):
+         self.filament_feed_objects = self.printer.lookup_objects('filament_feed')
++        self.ace_device = self.printer.lookup_object('ace_device', None)
+         self._fm175xx_reader = self.printer.lookup_object('fm175xx_reader')
+         if not self._fm175xx_reader.enabled:
+             self._fm175xx_reader = None
+@@ -142,6 +144,9 @@
+         if channel < 0 or channel >= self._channel_nums:
+             return
+ 
++        if self.ace_device is not None and self.ace_device.disable_rfid():
++            return
++
+         if (fm175xx_reader.FM175XX_CARD_INFO_READ == operation):
+             if (fm175xx_reader.FM175XX_MIFARE_CARD_TYPE_M1 == card_type and  fm175xx_reader.FM175XX_OK == result):
+                 logging.info("channel[%d] m1 card data parsing....", channel)

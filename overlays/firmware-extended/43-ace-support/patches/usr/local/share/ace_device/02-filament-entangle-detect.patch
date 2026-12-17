@@ -1,0 +1,29 @@
+Use a longer detection length while the ACE feed assist is on.
+--- rootfs.original/filament_entangle_detect.py
++++ rootfs/filament_entangle_detect.py
+@@ -46,6 +46,7 @@
+         self.skip_length_remained = self.skip_length
+         self.detection_length = ENTANGLE_DETECT_LENGTH_DEFAULT
+         self.last_log_time = 0
++        self.ace_device = None
+ 
+         config_dir = self.printer.get_snapmaker_config_dir()
+         config_name = self.name + POSTFIX_CONFIG_FILE
+@@ -80,6 +81,7 @@
+         self.print_task_config = self.printer.lookup_object("print_task_config", None)
+         self.exception_manager = self.printer.lookup_object('exception_manager', None)
+         self.print_stats = self.printer.lookup_object('print_stats', None)
++        self.ace_device = self.printer.lookup_object('ace_device', None)
+         if self.extruder is None or self.filament_feed_module is None or \
+                 self.print_task_config is None or self.exception_manager is None or\
+                 self.print_stats is None:
+@@ -112,6 +114,9 @@
+                     self.detection_length = ENTANGLE_DETECT_LENGTH_DEFAULT_TPU_85
+         else:
+             self.detection_length = ENTANGLE_DETECT_LENGTH_DEFAULT
++            if self.ace_device is not None and self.ace_device.feed_assist():
++                self.detection_length = ENTANGLE_DETECT_LENGTH_DEFAULT_TPU_85
++
+         self.last_position = self._get_extruder_pos()
+         self.skip_length_remained = self.skip_length
+         self.last_wheel_counts = self.filament_feed_module.wheel[self.filament_feed_channel].get_counts()
