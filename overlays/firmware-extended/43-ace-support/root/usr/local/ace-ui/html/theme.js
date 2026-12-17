@@ -7,22 +7,30 @@
 (() => {
     const KEY = 'ace-ui-theme';
     const browserDark = matchMedia('(prefers-color-scheme: dark)');
-    const saved = () => localStorage.getItem(KEY) || 'auto';
+
+    // The browser decides until the user picks a mode
+    function current() {
+        return localStorage.getItem(KEY) || (browserDark.matches ? 'dark' : 'light');
+    }
+
+    function other() {
+        return current() === 'dark' ? 'light' : 'dark';
+    }
 
     function apply() {
-        const mode = saved();
-        document.documentElement.dataset.theme =
-            mode === 'auto' ? (browserDark.matches ? 'dark' : 'light') : mode;
+        document.documentElement.dataset.theme = current();
+        const button = document.getElementById('theme');
+        if (!button) return;
+        button.title = `Switch to ${other()} mode`;
+        button.setAttribute('aria-label', button.title);
     }
 
     apply();
     browserDark.addEventListener('change', apply);
     document.addEventListener('DOMContentLoaded', () => {
-        const select = document.getElementById('theme');
-        select.value = saved();
-        select.addEventListener('change', () => {
-            if (select.value === 'auto') localStorage.removeItem(KEY);
-            else localStorage.setItem(KEY, select.value);
+        apply();
+        document.getElementById('theme').addEventListener('click', () => {
+            localStorage.setItem(KEY, other());
             apply();
         });
     });

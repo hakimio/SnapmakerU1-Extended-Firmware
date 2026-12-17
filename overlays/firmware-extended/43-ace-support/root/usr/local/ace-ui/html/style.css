@@ -52,7 +52,10 @@ header {
     margin-bottom: 16px;
 }
 
-#theme { width: auto; margin-left: auto; height: 36px; font-size: 14px; }
+/* The icon shows the mode the button switches to */
+#theme { display: grid; place-items: center; width: 44px; margin-left: auto; padding: 0; }
+#theme svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-theme=light] .sun, [data-theme=dark] .moon { display: none; }
 
 h1 { color: var(--accent); font-size: 22px; white-space: nowrap; }
 h2 { font-size: 16px; margin-bottom: 12px; }

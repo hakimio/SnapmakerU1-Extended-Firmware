@@ -20,8 +20,8 @@ The options are stored in `extended/mods/ace_device.cfg`.
 
 Open `http://<printer-ip>/ace/`, or use the **Anycubic ACE** link in Firmware
 Config. The link is shown only when Ace Mod is enabled. The page refreshes
-every 2 seconds. It follows the light or dark mode of the browser. To choose one
-yourself, change **Auto** at the top of the page to **Light** or **Dark**.
+every 2 seconds. It starts in the light or dark mode of the browser. The button
+at the top right switches the mode, and the browser remembers your choice.
 
 It shows:
 
