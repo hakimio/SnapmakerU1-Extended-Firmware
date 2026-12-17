@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+# SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
+
+"""Test how Ace Mod handles ACE 2 errors, tags and lost connections.
+
+Loads the real `ace_device.py` and `ace2_protocol.py` with a small stand-in
+for the Klipper printer. The connection test also runs the real threads
+against a fake serial port that answers like an ACE 2. Stdlib only.
+
+    ace_device_test.py
+"""
+import contextlib
+import importlib
+import logging
+import os
+import sys
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+DEVICE_DIR = os.environ.get("ACE_DEVICE_DIR") or os.path.join(
+    os.path.dirname(os.path.realpath(__file__)),
+    "../root/usr/local/share/ace_device")
+ACE1 = "/dev/serial/by-id/usb-ANYCUBIC_ACE_1-if00"
+ACE2 = "/dev/serial/by-id/usb-1a86_USB_Single_Serial_TEST-if00"
+
+sys.dont_write_bytecode = True
+sys.modules["serial"] = mock.MagicMock()
+package = types.ModuleType("extras")
+package.__path__ = [DEVICE_DIR]
+package.filament_protocol = types.ModuleType("extras.filament_protocol")
+package.filament_protocol.FILAMENT_INFO_STRUCT = {}
+sys.modules["extras"] = package
+sys.modules["extras.filament_protocol"] = package.filament_protocol
+protocol = importlib.import_module("extras.ace2_protocol")
+ace_device = importlib.import_module("extras.ace_device")
+
+# Slot and filament states of the ACE 2
+READY, FEEDING, ROLLBACK, ASSISTING = 0, 1, 2, 3
+ASSIST_ERROR, PRELOAD_ERROR, STUCK = 131, 132, 133
+EMPTY, UNKNOWN, IDENTIFIED = 0, 1, 2
+
+
+def message(field, payload):
+    return (protocol.pb_varint(field << 3 | 2)
+            + protocol.pb_varint(len(payload)) + payload)
+
+
+def status_payload(*slots):
+    """GET_STATUS reply. The slots that are not given are ready."""
+    slots = list(slots) + [READY] * (4 - len(slots))
+    slots = [s if isinstance(s, tuple) else (s, UNKNOWN) for s in slots]
+    return b"".join(
+        message(9, protocol.pb_uint32(1, state) + protocol.pb_uint32(2, fil))
+        for state, fil in slots)
+
+
+class Reactor:
+    NOW, NEVER = 0., 9999999999999999.
+
+    def __init__(self):
+        self.now = 1000.
+        self.real_time = False
+        self.timers = []
+        self.async_callbacks = []
+
+    def monotonic(self):
+        return time.monotonic() if self.real_time else self.now
+
+    def register_timer(self, callback, waketime=NEVER):
+        self.timers.append(callback)
+        return callback
+
+    def unregister_timer(self, timer):
+        self.timers.remove(timer)
+
+    def register_async_callback(self, callback):
+        self.async_callbacks.append(callback)
+
+
+class AceTestCase(unittest.TestCase):
+    def setUp(self):
+        self.devices = [ACE2]
+        self.velocity = 0.
+        self.extruder = "extruder"
+        for patch in (
+                mock.patch.object(
+                    ace_device.glob, "glob", lambda pattern: [
+                        d for d in self.devices
+                        if d.startswith(pattern.rstrip("*"))]),
+                mock.patch.object(
+                    ace_device.os.path, "exists",
+                    lambda path: path in self.devices)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def make_ace(self, **options):
+        self.reactor = Reactor()
+        self.gcode = mock.MagicMock()
+        self.filament_detect = mock.MagicMock(filament_feed_objects=[])
+        self.print_stats = mock.MagicMock(info_current_layer=1)
+        self.print_stats.get_status.return_value = {"state": "standby"}
+        motion_report, toolhead = mock.MagicMock(), mock.MagicMock()
+        motion_report.get_status = lambda _: {
+            "live_extruder_velocity": self.velocity}
+        toolhead.get_status = lambda _: {"extruder": self.extruder}
+        objects = {
+            "gcode": self.gcode, "print_stats": self.print_stats,
+            "motion_report": motion_report, "toolhead": toolhead,
+            "filament_detect": self.filament_detect}
+        printer = mock.MagicMock()
+        printer.get_reactor.return_value = self.reactor
+        printer.lookup_object = lambda name, default=None: objects.get(
+            name, default)
+        config = mock.MagicMock()
+        config.get_printer.return_value = printer
+        for name in ("get", "getint", "getfloat", "getboolean"):
+            setattr(config, name,
+                    lambda key, default=None, **_: options.get(key, default))
+        self.ace = ace_device.AceDevice(config)
+        self.addCleanup(setattr, self.ace, "_connected", False)
+        self.ace._connected = True
+        self.ace.check_rfid_status = lambda: False
+        return self.ace
+
+    def start_print(self):
+        self.ace._handle_start_print_job()
+        self.print_stats.get_status.return_value = {"state": "printing"}
+
+    def report(self, *slots):
+        self.ace._handle_status_update(
+            None, protocol._decode_status(status_payload(*slots)))
+
+    def tick(self, seconds=0.25):
+        for _ in range(round(seconds / 0.25)):
+            self.reactor.now += 0.25
+            self.ace._main_eval(self.reactor.now)
+            self.ace._assist_loop_eval(self.reactor.now)
+
+    def sent(self):
+        """Take the queued requests as (method, slot)."""
+        self.callbacks = []
+        requests = []
+        while not self.ace._queue.empty():
+            request, callback = self.ace._queue.get()
+            self.callbacks.append(callback)
+            requests.append((request["method"],
+                             request.get("params", {}).get("index")))
+        return requests
+
+
+class AssistTest(AceTestCase):
+    def test_print_sends_one_start_per_tool_change(self):
+        self.make_ace()
+        self.start_print()
+        self.velocity = 5.
+        self.tick()
+        self.assertEqual(self.sent(), [("start_feed_assist", 0)])
+        self.callbacks[0](self.ace, {"code": 0})
+        self.report(ASSISTING)
+        for self.velocity in (5., 0., -30., 5.) * 30:
+            self.tick()
+        # The ACE 2 can report an armed slot as ready
+        self.report(ASSISTING)
+        self.tick(30)
+        self.assertEqual(self.sent(), [])
+        self.extruder = "extruder2"
+        self.tick()
+        self.assertEqual(self.sent(), [
+            ("stop_feed_assist", 0), ("start_feed_assist", 2)])
+
+    def test_assist_error_restarts_feed_while_printing(self):
+        self.make_ace()
+        self.start_print()
+        self.velocity = 5.
+        self.tick()
+        self.sent()
+        for self.velocity in (5., 0., -30.):
+            self.report(ASSISTING)
+            self.report(ASSIST_ERROR)
+            self.assertEqual(self.sent(), [("start_feed_assist", 0)])
+
+    def test_assist_error_keeps_direction_at_standstill(self):
+        self.make_ace()
+        self.velocity = -10.
+        self.tick()
+        self.assertEqual(self.sent(), [("unwind_assist", 0)])
+        self.report(ASSISTING)
+        self.velocity = 0.
+        self.report(ASSIST_ERROR)
+        self.assertEqual(self.sent(), [("unwind_assist", 0)])
+
+    def test_idle_timeout_stops_assist_after_assist_errors(self):
+        self.make_ace(feed_assist_idle_timeout=5.)
+        self.velocity = 5.
+        self.tick()
+        self.velocity = 0.
+        for _ in range(4):
+            self.report(ASSISTING)
+            self.report(ASSIST_ERROR)
+            self.tick(1)
+        self.sent()
+        self.tick(2)
+        self.assertEqual(self.sent(), [("stop_feed_assist", 0)])
+        self.assertEqual(self.ace._assist_active_slots, set())
+
+    def test_no_assist_during_rollback(self):
+        self.make_ace()
+        self.report(ROLLBACK)
+        self.velocity = 5.
+        self.tick()
+        self.assertEqual(self.sent(), [])
+
+    def start_assist(self):
+        self.make_ace()
+        self.report(READY)
+        self.start_print()
+        self.velocity = 5.
+        self.tick()
+        self.assertEqual(self.sent(), [("start_feed_assist", 0)])
+
+    def test_refused_start_is_retried_every_2_seconds(self):
+        self.start_assist()
+        for _ in range(3):
+            self.callbacks[-1](self.ace, {"code": 2})
+            self.tick(1.75)
+            self.assertEqual(self.sent(), [])
+            self.tick()
+            self.assertEqual(self.sent(), [("start_feed_assist", 0)])
+        self.callbacks[-1](self.ace, {"code": 0})
+        self.tick(30)
+        self.assertEqual(self.sent(), [])
+
+    def test_unanswered_start_is_retried(self):
+        self.start_assist()
+        self.tick(4)
+        self.assertEqual(self.sent(), [("start_feed_assist", 0)])
+
+    def test_refused_start_is_not_retried_when_not_needed(self):
+        for state in (ASSISTING, (READY, EMPTY)):
+            with self.subTest(state=state):
+                self.start_assist()
+                self.callbacks[-1](self.ace, {"code": 2})
+                self.report(state)
+                self.tick(10)
+                self.assertEqual(self.sent(), [])
+
+
+class SlotErrorTest(AceTestCase):
+    def test_slot_error_during_main_loop(self):
+        self.make_ace()
+        self.ace._active_feeds = {0, 1}
+        self.ace._feed_start_times = {0: self.reactor.now,
+                                      1: self.reactor.now}
+
+        def sensor(idx, _eventtime):
+            # The reader thread handles an error in the middle of the loop
+            self.ace._handle_slot_error(1 - idx, "stuck")
+            return False
+        self.ace.get_sensor_state = sensor
+        self.ace._main_eval(self.reactor.now)
+
+    def paused_after(self, slot, state):
+        self.make_ace()
+        self.start_print()
+        states = [READY] * 4
+        self.report(*states)
+        states[slot] = state
+        self.report(*states)
+        for callback in self.reactor.async_callbacks:
+            callback(self.reactor.now)
+        return mock.call("PAUSE") in (
+            self.gcode.run_script_from_command.call_args_list)
+
+    def test_only_a_failed_preload_of_another_slot_does_not_pause(self):
+        self.assertFalse(self.paused_after(3, PRELOAD_ERROR))
+        self.assertTrue(self.paused_after(0, PRELOAD_ERROR))
+        self.assertTrue(self.paused_after(3, STUCK))
+
+
+class TagTest(AceTestCase):
+    def filament(self, sku, f_type):
+        payload = b"".join((
+            message(3, sku.encode()), message(4, f_type.encode()),
+            message(5, protocol.pb_uint32(1, 0xFF8800FF))))
+        self.ace.set_slot_rfid_info(0)
+        self.sent()
+        self.callbacks[-1](self.ace, protocol._decode_filament_info(payload))
+        calls = self.filament_detect._filament_info_update.call_args_list
+        if not calls:
+            return None
+        info = calls[-1][0][1]
+        return info["VENDOR"], info["MAIN_TYPE"], info["SUB_TYPE"]
+
+    def test_vendor_and_type(self):
+        for tag, expected in (
+                (("AHPLBK-101", "PLA"), ("Anycubic", "PLA", "")),
+                (("AHPLBK-101", "PLA Basic"), ("Anycubic", "PLA", "")),
+                (("AHPLBK-101", "PLA+"), ("Anycubic", "PLA", "Plus")),
+                (("Snapmaker", "PLA Matte"), ("Snapmaker", "PLA", "Matte")),
+                (("", "TPU 95A"), ("Generic", "TPU", "95A")),
+                (("Sunlu", "PETG-CF"), ("Sunlu", "PETG-CF", ""))):
+            with self.subTest(tag=tag):
+                self.make_ace()
+                self.assertEqual(self.filament(*tag), expected)
+
+    def test_tag_identified_after_the_preload(self):
+        self.make_ace()
+        self.report((READY, UNKNOWN))
+        self.assertIsNone(self.filament("", ""))
+        self.report((READY, UNKNOWN))
+        self.assertEqual(self.sent(), [])
+        for _ in range(3):
+            self.report((READY, IDENTIFIED))
+        self.assertEqual(self.sent(), [("get_filament_info", 0)])
+
+
+class FakePort:
+    """A serial port with an ACE 2 behind it."""
+    online = True
+    answers = True
+    refusals = 0
+    log = []
+    threads = set()
+
+    def __init__(self, port, baudrate, timeout):
+        self.alive = True
+        self.rx = bytearray()
+        self.opened = (port, baudrate)
+        FakePort.current = self
+
+    def isOpen(self):
+        return True
+
+    def close(self):
+        self.alive = False
+
+    def flush(self):
+        pass
+
+    def reset_input_buffer(self):
+        self.rx.clear()
+
+    def check(self):
+        if not self.alive:
+            raise OSError(5, "Input/output error")
+
+    @property
+    def in_waiting(self):
+        self.check()
+        return len(self.rx)
+
+    def read(self, count):
+        self.check()
+        data = bytes(self.rx[:count])
+        del self.rx[:count]
+        return data
+
+    def write(self, data):
+        self.check()
+        cls = FakePort
+        cls.threads.add(threading.current_thread())
+        if not cls.answers:
+            return
+        # flags, sequence number (2), command, length, payload
+        head, cmd = data[2:6], data[5]
+        cls.log.append(cmd)
+        payload = b""
+        if cmd == protocol.CMD_GET_STATUS:
+            payload = status_payload(READY)
+        elif cmd == protocol.CMD_FEED_OR_ROLLBACK and cls.refusals:
+            cls.refusals -= 1
+            payload = protocol.pb_uint32(1, 2)
+        elif cmd == protocol.CMD_DISCOVER_DEVICE:
+            payload = b"".join(protocol.pb_uint32(i, i) for i in (1, 2, 3))
+        body = (bytes([head[0] | protocol.FLAG_RESPONSE]) + head[1:]
+                + bytes([len(payload)]) + payload)
+        crc = protocol.crc16_kermit(body)
+        self.rx += (protocol.PREAMBLE + body
+                    + bytes([crc & 0xFF, crc >> 8, protocol.END_MARKER]))
+
+
+class ConnectionTest(AceTestCase):
+    def setUp(self):
+        super().setUp()
+        FakePort.log, FakePort.threads = [], set()
+        FakePort.answers, FakePort.refusals = True, 0
+        patch = mock.patch.object(ace_device.serial, "Serial", FakePort)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def connect(self, **options):
+        self.make_ace(**options)
+        self.ace._connected = False
+        self.reactor.real_time = True
+        return self.ace
+
+    def attempt(self):
+        with mock.patch.object(ace_device.threading, "Thread"):
+            self.ace._attempt_connection()
+        return self.ace._connected and FakePort.current.opened
+
+    def test_ace_plugged_in_after_startup(self):
+        for version in ("auto", "ace2"):
+            with self.subTest(version=version):
+                self.devices = []
+                self.connect(device_version=version, serial=ACE1)
+                self.assertFalse(self.attempt())
+                self.devices = [ACE2]
+                self.assertEqual(self.attempt(), (ACE2, 230400))
+                self.assertEqual(self.ace.max_dryer_temp, 65)
+
+    def test_device_choice(self):
+        other = ACE2.replace("TEST", "AAAA")
+        for options, devices, expected in (
+                ({}, [ACE1, ACE2], (ACE1, 115200)),
+                ({"device_version": "ace2"}, [ACE1, ACE2], (ACE2, 230400)),
+                ({"serial": ACE2}, [other, ACE2], (ACE2, 230400)),
+                ({"serial": "/dev/ttyUSB0", "device_version": "ace2"},
+                 [other, "/dev/ttyUSB0"], ("/dev/ttyUSB0", 230400))):
+            with self.subTest(options=options):
+                self.devices = devices
+                self.connect(**options)
+                self.assertEqual(self.attempt(), expected)
+
+    def test_reconnect_drops_old_movements_only(self):
+        self.connect()
+        for method in ("feed_filament", "stop_feed_assist", "unwind_filament",
+                       "start_feed_assist", "stop_feed_filament", "drying"):
+            self.ace.send_request({"method": method, "params": {}}, None)
+        self.attempt()
+        self.assertEqual([method for method, _ in self.sent()], [
+            "stop_feed_assist", "stop_feed_filament", "set_feed_check"])
+
+    def run_reactor(self, until, timeout):
+        """Run the timers in real time. Return the seconds until `until`."""
+        start = time.monotonic()
+        while not until():
+            now = time.monotonic()
+            self.assertLess(now - start, timeout, "timed out")
+            if now >= self.next_check:
+                self.next_check = self.ace._connection_timer(now)
+            for timer in self.reactor.timers:
+                timer(now)
+            self.ace._assist_loop_eval(now)
+            self.longest_call = max(self.longest_call, time.monotonic() - now)
+            time.sleep(0.05)
+        return time.monotonic() - start
+
+    def test_ace_restart_during_a_print(self):
+        self.connect()
+        self.next_check, self.longest_call = 0., 0.
+        self.start_print()
+        self.velocity = 5.
+        feeds = lambda: FakePort.log.count(protocol.CMD_FEED_OR_ROLLBACK)
+        self.run_reactor(lambda: feeds() == 1, 4)
+
+        self.devices = []
+        FakePort.current.alive = False
+        self.run_reactor(lambda: not self.ace._connected, 1)
+
+        # The port is back before the ACE answers, then it refuses one start
+        FakePort.log, FakePort.answers, FakePort.refusals = [], False, 1
+        self.devices = [ACE2]
+        self.run_reactor(lambda: self.ace._connected, 1.5)
+        with contextlib.suppress(AssertionError):
+            self.run_reactor(lambda: False, 1.5)
+        FakePort.answers = True
+        self.run_reactor(lambda: feeds() == 2, 6)
+        self.assertIn(protocol.CMD_SET_FEED_CHECK, FakePort.log)
+        self.assertEqual(self.reactor.timers, [self.ace._main_eval])
+        self.assertNotIn(threading.current_thread(), FakePort.threads)
+        self.assertLess(self.longest_call, 0.2)
+
+
+if __name__ == "__main__":
+    logging.disable(logging.CRITICAL)
+    unittest.main()
