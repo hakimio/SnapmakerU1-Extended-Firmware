@@ -262,7 +262,37 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
  
                          if self.channel_error[ch] != FEED_OK:
                              self._hang_neutral(ch)
-@@ -1562,17 +1569,29 @@
+@@ -1152,6 +1159,11 @@
+                                 retry_extrude_times = 2
+ 
+                             for retry_extrude in range(retry_extrude_times):
++                                # The ACE bypasses the side feeder wheels, so they can't
++                                # confirm the first try. Use the coil from its second push.
++                                use_coil_freq = retry > 0 or (
++                                    retry_extrude > 0 and self.ace_device is not None
++                                    and not self.ace_device.feeder_mode())
+                                 if inductance_coil is not None:
+                                     coil_freq_start = inductance_coil.get_coil_freq()
+                                     coil_freq_end_min = coil_freq_end_max = coil_freq_start
+@@ -1180,7 +1192,7 @@
+                                         extruded = True
+                                         break
+                                 elif self.check_wheel_data == 0 and self.check_coil_freq != 0:
+-                                    if retry > 0 and inductance_coil is not None:
++                                    if use_coil_freq and inductance_coil is not None:
+                                         if abs(coil_freq_end_min - coil_freq_start) >= coil_freq_threshold or \
+                                                 abs(coil_freq_end_max - coil_freq_start) >= coil_freq_threshold:
+                                             extruded = True
+@@ -1189,7 +1201,7 @@
+                                     if wheel_cnt_a_2 - wheel_cnt_a_1 >= 2 or wheel_cnt_b_2 - wheel_cnt_b_1 >= 2:
+                                         extruded = True
+                                         break
+-                                    if retry > 0 and inductance_coil is not None:
++                                    if use_coil_freq and inductance_coil is not None:
+                                         if abs(coil_freq_end_min - coil_freq_start) >= coil_freq_threshold or \
+                                                 abs(coil_freq_end_max - coil_freq_start) >= coil_freq_threshold:
+                                             extruded = True
+@@ -1562,17 +1574,29 @@
                      # The delay here is for the convenience of updating the status to the client
                      self.reactor.pause(self.reactor.monotonic() + 0.26)
                      self._set_channel_state(ch, FEED_STA_LOAD_FINISH, True)
@@ -302,7 +332,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
  
  
                  elif stage == FEED_MANUAL_STAGE_CANCEL:
-@@ -1653,6 +1672,10 @@
+@@ -1653,6 +1677,10 @@
  
          adc_value = self._port[channel].get_adc_value()
          present = None
@@ -313,7 +343,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
          if (self._port[channel].get_filament_detected()):
              present = "detected"
          else:
-@@ -1772,12 +1795,18 @@
+@@ -1772,12 +1800,18 @@
          if need_to_load == True:
              if self.channel_state[channel] == FEED_STA_LOAD_FINISH and self.channel_error[channel] == FEED_OK:
                  return
