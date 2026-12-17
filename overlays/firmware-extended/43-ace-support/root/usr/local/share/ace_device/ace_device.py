@@ -568,7 +568,18 @@ class AceDevice:
 
 
     def send_request(self, request, callback):
+        if callback is None:
+            callback = self._refusal_log_cb(request)
         self._queue.put([request, callback])
+
+
+    def _refusal_log_cb(self, request):
+        def _cb(_ace_ref, resp):
+            if resp and resp.get('code'):
+                logging.warning(
+                    "ACE: %s %s FAILED code=%s msg=%s", request.get('method'),
+                    request.get('params'), resp['code'], resp.get('msg', ''))
+        return _cb
 
 
     def _handle_ready(self):
