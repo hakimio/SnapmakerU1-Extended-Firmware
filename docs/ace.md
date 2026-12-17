@@ -42,7 +42,8 @@ It shows:
 - The filament in each slot with an RFID tag the ACE can identify
 - The dryer state, target temperature and time left
 
-Values the ACE does not report are shown as **Unavailable**. The ACE 1 has no
+Values the ACE does not report are shown as **Unavailable**. The ACE 2 does not
+report the brand of a spool, so the printer uses `Generic`. The ACE 1 has no
 humidity reading. The box, heater and environment temperatures are read from
 the ACE 2 only.
 

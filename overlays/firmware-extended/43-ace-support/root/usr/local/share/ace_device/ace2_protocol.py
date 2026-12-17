@@ -394,6 +394,8 @@ def _decode_filament_info(payload):
         'total': pb_first(f, 9, 0),
         'remainder': pb_first(f, 11, 0),
         'code': pb_first(f, 12, 0),
+        # Logged to find out what they hold
+        'unknown': {n: [v for _, v in f[n]] for n in (2, 10) if n in f},
         # v2 does not return a separate rfid flag; we use the presence of an
         # sku/type string as the "identified" signal (v1 uses rfid==2 here).
         'rfid': 2 if (sku or typ) else 1,

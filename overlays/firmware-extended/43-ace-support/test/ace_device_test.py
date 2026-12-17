@@ -298,9 +298,9 @@ class TagTest(AceTestCase):
 
     def test_vendor_and_type(self):
         for tag, expected in (
-                (("AHPLBK-101", "PLA"), ("Anycubic", "PLA", "")),
-                (("AHPLBK-101", "PLA Basic"), ("Anycubic", "PLA", "")),
-                (("AHPLBK-101", "PLA+"), ("Anycubic", "PLA", "Plus")),
+                (("AHPLBK-105", "PLA"), ("Generic", "PLA", "")),
+                (("HPL17-107", "PLA Basic"), ("Generic", "PLA", "")),
+                (("AHPLBK-A106", "PLA+"), ("Generic", "PLA", "Plus")),
                 (("Snapmaker", "PLA Matte"), ("Snapmaker", "PLA", "Matte")),
                 (("", "TPU 95A"), ("Generic", "TPU", "95A")),
                 (("Sunlu", "PETG-CF"), ("Sunlu", "PETG-CF", ""))):

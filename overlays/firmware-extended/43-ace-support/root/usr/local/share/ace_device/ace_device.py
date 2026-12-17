@@ -55,17 +55,15 @@ DRYER_OFF_STATUSES = {'stop', 'free', 'stopping', 'ptc_error', 'ntc_error'}
 def _parse_ace2_tag(sku, f_type):
     """Return the vendor, type and subtype of a tag read by the ACE 2.
 
-    The ACE 2 has no brand field. It reports the product code of the spool,
-    such as AHPLBK-101, and a type that can include the subtype, such as
-    "PLA Matte".
+    The ACE 2 does not report the brand. The product code does not tell it
+    either, as tags of other brands need an Anycubic code such as AHPLBK-101
+    to be accepted. The type can include the subtype, such as "PLA Matte".
     """
     f_type, _, subtype = f_type.strip().partition(' ')
     if f_type.endswith('+'):
         f_type, subtype = f_type[:-1], ('Plus ' + subtype).strip()
-    if not sku:
+    if not sku or re.fullmatch(r'[A-Z]{3,8}\d{0,2}-A?\d{3}', sku):
         sku = 'Generic'
-    elif re.fullmatch(r'[A-Z]{4,8}-\d{3}', sku):
-        sku = 'Anycubic'
     return sku, f_type, subtype.strip()
 
 
@@ -1817,6 +1815,9 @@ class AceDevice:
                 index, s.get('sku'), s.get('type'), s.get('brand'),
                 s.get('diameter'), s.get('color'), s.get('total'),
                 s.get('remainder'), s.get('rfid'))
+            if s.get('unknown'):
+                logging.info("ACE: filament_info slot=%d unknown fields: %s",
+                             index, s['unknown'])
 
             if s.get('rfid', 1) != 2:
                 slots = self._info.get('slots') or []
