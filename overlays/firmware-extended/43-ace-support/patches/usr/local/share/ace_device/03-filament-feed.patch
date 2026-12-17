@@ -66,37 +66,26 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
                              self.motor.run(motor_dir, 1.0)
                              self.reactor.pause(self.reactor.monotonic() + 0.2)
                              arrive_runout_sensor = self.runout_sensor[ch].get_status(0)['filament_detected']
-@@ -892,29 +906,6 @@
+@@ -892,7 +906,7 @@
                                      (wheel_cnt_b_2 - wheel_cnt_b_1) / self.wheel_2[ch].ppr > self._feed_preload_counts:
                                  self.channel_error[ch] = FEED_OK
                                  break
 -                            if motor_speed < FEED_PRELOAD_MOTOR_MIN_SPEED:
--                                logging.info("[feed_preload] extruder[%d], motor speed error, motor_speed:%d",
--                                             self.filament_ch[ch], motor_speed)
--                                if motor_speed_err_max > 0:
--                                    motor_speed_err_max -= 1
--                                else:
--                                    self.channel_error[ch] = FEED_ERR_MOTOR_SPEED
--                                    self.exception_code[ch] = 11
--                                    break
--                            else:
--                                motor_speed_err_max = FEED_PRELOAD_MOTOR_ERR_CNT_MAX
++                            if self.ace_device is None and motor_speed < FEED_PRELOAD_MOTOR_MIN_SPEED:
+                                 logging.info("[feed_preload] extruder[%d], motor speed error, motor_speed:%d",
+                                              self.filament_ch[ch], motor_speed)
+                                 if motor_speed_err_max > 0:
+@@ -903,7 +917,8 @@
+                                     break
+                             else:
+                                 motor_speed_err_max = FEED_PRELOAD_MOTOR_ERR_CNT_MAX
 -                            if wheel_speed_a * FEED_MOTOR_REDUCTION_R < motor_speed * (1 - FEED_MOTOR_SLIP_RATE) and \
--                                wheel_speed_b * FEED_MOTOR_REDUCTION_R < motor_speed * (1 - FEED_MOTOR_SLIP_RATE):
--                                logging.info("[feed_preload] extruder[%d], wheel speed error, wheel_speed_a:%d, wheel_speed_b:%d, motor_speed:%d",
--                                             self.filament_ch[ch], wheel_speed_a, wheel_speed_b, motor_speed)
--                                if wheel_speed_err_max > 0:
--                                    wheel_speed_err_max -= 1
--                                else:
--                                    self.channel_error[ch] = FEED_ERR_WHEEL_SPEED
--                                    self.exception_code[ch] = 12
--                                    break
--                            else:
--                                wheel_speed_err_max = FEED_PRELOAD_WHEEL_ERR_CNT_MAX
-                             if systime_2 - systime_1 > FEED_PRELOAD_TIMEOUT_TIME:
-                                 self.channel_error[ch] = FEED_ERR_TIMEOUT
-                                 self.exception_code[ch] = 14
-@@ -1026,6 +1017,25 @@
++                            if self.ace_device is None and \
++                                wheel_speed_a * FEED_MOTOR_REDUCTION_R < motor_speed * (1 - FEED_MOTOR_SLIP_RATE) and \
+                                 wheel_speed_b * FEED_MOTOR_REDUCTION_R < motor_speed * (1 - FEED_MOTOR_SLIP_RATE):
+                                 logging.info("[feed_preload] extruder[%d], wheel speed error, wheel_speed_a:%d, wheel_speed_b:%d, motor_speed:%d",
+                                              self.filament_ch[ch], wheel_speed_a, wheel_speed_b, motor_speed)
+@@ -1026,6 +1041,25 @@
                          one_step_cnt = self.wheel[ch].ppr * 2.0 * 10.0 / FEED_WHEEL_CIRCUMFERENCE
  
                          while 1:
@@ -122,7 +111,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
                              wheel_cnt_a_1 = self.wheel[ch].get_counts()
                              wheel_cnt_b_1 = self.wheel_2[ch].get_counts()
                              motor_cnt_1 = self.motor_tachometer.get_counts()
-@@ -1152,6 +1162,9 @@
+@@ -1152,6 +1186,9 @@
                                  retry_extrude_times = 2
  
                              for retry_extrude in range(retry_extrude_times):
@@ -132,7 +121,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
                                  if inductance_coil is not None:
                                      coil_freq_start = inductance_coil.get_coil_freq()
                                      coil_freq_end_min = coil_freq_end_max = coil_freq_start
-@@ -1180,7 +1193,7 @@
+@@ -1180,7 +1217,7 @@
                                          extruded = True
                                          break
                                  elif self.check_wheel_data == 0 and self.check_coil_freq != 0:
@@ -141,7 +130,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
                                          if abs(coil_freq_end_min - coil_freq_start) >= coil_freq_threshold or \
                                                  abs(coil_freq_end_max - coil_freq_start) >= coil_freq_threshold:
                                              extruded = True
-@@ -1189,7 +1202,7 @@
+@@ -1189,7 +1226,7 @@
                                      if wheel_cnt_a_2 - wheel_cnt_a_1 >= 2 or wheel_cnt_b_2 - wheel_cnt_b_1 >= 2:
                                          extruded = True
                                          break
@@ -150,7 +139,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
                                          if abs(coil_freq_end_min - coil_freq_start) >= coil_freq_threshold or \
                                                  abs(coil_freq_end_max - coil_freq_start) >= coil_freq_threshold:
                                              extruded = True
-@@ -1773,7 +1786,7 @@
+@@ -1773,7 +1810,7 @@
              if self.channel_state[channel] == FEED_STA_LOAD_FINISH and self.channel_error[channel] == FEED_OK:
                  return
  
