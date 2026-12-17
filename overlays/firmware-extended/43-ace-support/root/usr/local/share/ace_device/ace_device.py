@@ -1551,7 +1551,11 @@ class AceDevice:
                     self.reactor.monotonic()).get('state')
             except Exception:
                 state = None
-            if state == 'printing':
+            active = self._resolve_active_extruder_index(
+                self.reactor.monotonic())
+            if kind == 'preload_error' and active not in (None, idx):
+                logging.info("ACE: not pausing, slot %d is not in use", idx)
+            elif state == 'printing':
                 try:
                     self.gcode.run_script_from_command('PAUSE')
                     logging.info("ACE: paused print due to %s", msg)
