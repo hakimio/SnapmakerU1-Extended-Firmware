@@ -195,6 +195,7 @@ class AceDevice:
         # Slots that currently have a single long ROLLBACK in flight. Cleared
         # by _handle_status_update when the slot transitions to empty/ready.
         self._retract_in_progress = set()
+        self._feed_states_restored = False
 
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
         self.printer.register_event_handler('klippy:disconnect', self._handle_disconnect)
@@ -1175,6 +1176,33 @@ class AceDevice:
                             "clearing local assist tracking", i, st)
                         self._clear_assist_tracking(i)
             self._check_auto_feed()
+            if slots and not self._feed_states_restored:
+                self._feed_states_restored = True
+                # This runs in the reader thread
+                self.reactor.register_async_callback(self._restore_feed_states)
+
+
+    def _restore_feed_states(self, eventtime):
+        """Correct the startup state of channels with filament in the ACE.
+
+        filament_feed sets the state 0.6 s after startup. If the ACE has not
+        reported by then, its slots look empty and the channels are left in
+        wait_insert.
+        """
+        if self.enable_feeder_mode:
+            return
+        fd = self.printer.lookup_object('filament_detect', None)
+        for _, f_obj in getattr(fd, 'filament_feed_objects', None) or []:
+            for ch, idx in enumerate(f_obj.filament_ch):
+                if (f_obj.channel_state[ch] != 'wait_insert'
+                        or not f_obj.config['auto_mode'][ch]
+                        or not self.get_filament_detect(idx)):
+                    continue
+                state = ('load_finish' if f_obj.config['load_finish'][ch]
+                         else 'preload_finish')
+                logging.info("ACE: slot %d has filament, restoring %s",
+                             idx, state)
+                f_obj._set_channel_state(ch, state)
 
 
     def _handle_assist_error(self, idx):
