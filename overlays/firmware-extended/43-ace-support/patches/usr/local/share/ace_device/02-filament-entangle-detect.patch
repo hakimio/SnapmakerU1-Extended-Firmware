@@ -27,3 +27,14 @@ Use a longer detection length while the ACE feed assist is on.
          self.last_position = self._get_extruder_pos()
          self.skip_length_remained = self.skip_length
          self.last_wheel_counts = self.filament_feed_module.wheel[self.filament_feed_channel].get_counts()
+@@ -138,6 +143,10 @@
+             if self.skip_check_flag == True:
+                 return False
+ 
++            # The ACE bypasses the side feeder wheels
++            if self.ace_device is not None and not self.ace_device.feeder_mode():
++                return False
++
+             if self.print_task_config.print_task_config['filament_entangle_detect'] == False:
+                 return False
+ 
