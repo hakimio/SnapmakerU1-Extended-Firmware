@@ -196,6 +196,7 @@ class AceDevice:
         # by _handle_status_update when the slot transitions to empty/ready.
         self._retract_in_progress = set()
         self._feed_states_restored = False
+        self._dryer_error = None
 
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
         self.printer.register_event_handler('klippy:disconnect', self._handle_disconnect)
@@ -1632,6 +1633,22 @@ class AceDevice:
             filament_detect._filament_info_update(index, info, is_clear=True)
 
 
+    def _check_dryer_connection(self, gcmd):
+        # A queued request would start the dryer when the ACE comes back
+        if not self._connected:
+            raise gcmd.error('ACE not connected')
+
+
+    def _report_dryer_error(self, response):
+        # Runs in the reader thread, where raising gcmd.error reaches nobody
+        if not response.get('code'):
+            return False
+        self._dryer_error = (response.get('msg')
+                             or 'error code %s' % response['code'])
+        self.gcode.respond_raw('!! ACE dryer: %s' % self._dryer_error)
+        return True
+
+
     cmd_ACE_START_DRYING_help = 'Start ACE filament dryer'
     def cmd_ACE_START_DRYING(self, gcmd):
         temperature = gcmd.get_int('TEMPERATURE')
@@ -1640,18 +1657,22 @@ class AceDevice:
             raise gcmd.error('Wrong duration')
         if temperature <= 0 or temperature > self.max_dryer_temp:
             raise gcmd.error('Wrong temperature')
+        self._check_dryer_connection(gcmd)
+        self._dryer_error = None
         def callback(self, response):
-            if 'code' in response and response['code'] != 0:
-                raise gcmd.error("ACE Error: " + response['msg'])
+            if self._report_dryer_error(response):
+                return
             self.gcode.respond_info('Started ACE drying at %d°C for %d minutes' % (temperature, duration))
         self.send_request(request = {"method": "drying", "params": {"temp":temperature, "fan_speed": 7000, "duration": duration}}, callback = callback)
 
 
     cmd_ACE_STOP_DRYING_help = 'Stop ACE filament dryer'
     def cmd_ACE_STOP_DRYING(self, gcmd):
+        self._check_dryer_connection(gcmd)
+        self._dryer_error = None
         def callback(self, response):
-            if 'code' in response and response['code'] != 0:
-                raise gcmd.error("ACE Error: " + response['msg'])
+            if self._report_dryer_error(response):
+                return
             self.gcode.respond_info('Stopped ACE drying')
         self.send_request(request = {"method":"drying_stop"}, callback = callback)
 
