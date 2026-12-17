@@ -63,6 +63,7 @@ Heavily expanded firmware with extensive features and customization:
 - [Klipper Print Hooks](klipper_hooks.md) - React to `PRINT_START`, `PRINT_END`, and `CANCEL_PRINT` without modifying stock macros
 - [Klipper Tweaks](tweaks.md) - Experimental [TMC driver optimizations](tweaks.md#tmc-autotune), [reduced current](tweaks.md#tmc-reduced-current), [heated bed selection](firmware_config.md#heated-bed-type), and [object processing for adaptive mesh](tweaks.md#object-processing-for-adaptive-mesh)
 - [AFC-Lite Stub](afc-lite.md) - Experimental AFC UI compatibility layer for Fluidd/Mainsail
+- [Anycubic ACE (Ace Mod)](ace.md) - ACE Pro and ACE 2 Pro support, with a web page for the ACE state and filament drying
 - [Anycubic ACE via multiACE](multiace.md) - Experimental PAXX-managed ACE support in the rolling-only `extended-multiace` profile
 - [Panda Breath Chamber Heater](panda_breath.md) - BIQU Panda Breath 300 W chamber heater and air filter integration via Klipper `heater_generic`
 - [Filament Feeders](filament_feeders.md) - Feeder setup selection, including longer filament preload for the [BIQU PopStation mini](filament_feeders.md#biqu-popstation-mini) without hand-editing `filament_feed.py` or `printer.cfg`

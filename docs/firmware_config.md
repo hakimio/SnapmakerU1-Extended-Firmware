@@ -36,6 +36,7 @@ Dynamic links based on current settings:
 - **USB Camera** - USB camera stream (when enabled)
 - **Remote Screen** - Remote screen access (when enabled)
 - **Push Notifications** - Notification settings ([Push Notifications](notifications.md))
+- **Anycubic ACE** - ACE state and filament drying, when Ace Mod is enabled ([Anycubic ACE](ace.md))
 
 ### Settings
 
