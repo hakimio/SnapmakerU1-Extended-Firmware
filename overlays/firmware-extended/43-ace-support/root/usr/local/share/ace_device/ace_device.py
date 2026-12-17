@@ -1678,9 +1678,15 @@ class AceDevice:
                     if task:
                         req, cb = task
                         self._send_request_v2(req, cb)
+                    time.sleep(0.5)
                 else:
                     self._send_request_v2(*self._next_poll())
-                time.sleep(0.5)
+                    # The ACE answers a poll in about 30 ms. Do not let a
+                    # command, such as a stop, wait for the next poll.
+                    deadline = time.monotonic() + 0.5
+                    time.sleep(0.1)
+                    while self._queue.empty() and time.monotonic() < deadline:
+                        time.sleep(0.02)
             except Exception as e:
                 logging.error("ACE v2 Writer error: %s", str(e))
                 time.sleep(0.5)
