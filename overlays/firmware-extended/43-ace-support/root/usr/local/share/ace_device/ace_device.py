@@ -1,5 +1,5 @@
 # https://github.com/DnG-Crafts/U1-Ace
-import serial, threading, time, logging, json, struct, queue, traceback, glob, copy, random, configparser, os
+import serial, threading, time, logging, json, struct, queue, traceback, glob, copy, random, configparser, os, re
 from datetime import datetime
 from . import filament_protocol
 from . import ace2_protocol
@@ -50,6 +50,23 @@ ASSIST_REPLY_TIMEOUT = 4.0  # without an answer
 
 # Dryer states of both protocols in which the dryer is off.
 DRYER_OFF_STATUSES = {'stop', 'free', 'stopping', 'ptc_error', 'ntc_error'}
+
+
+def _parse_ace2_tag(sku, f_type):
+    """Return the vendor, type and subtype of a tag read by the ACE 2.
+
+    The ACE 2 has no brand field. It reports the product code of the spool,
+    such as AHPLBK-101, and a type that can include the subtype, such as
+    "PLA Matte".
+    """
+    f_type, _, subtype = f_type.strip().partition(' ')
+    if f_type.endswith('+'):
+        f_type, subtype = f_type[:-1], ('Plus ' + subtype).strip()
+    if not sku:
+        sku = 'Generic'
+    elif re.fullmatch(r'[A-Z]{4,8}-\d{3}', sku):
+        sku = 'Anycubic'
+    return sku, f_type, subtype.strip()
 
 
 def _guess_version_from_path(path):
@@ -208,6 +225,8 @@ class AceDevice:
         self._slot_filament = [None] * 4
         self._next_filament_poll = [0.] * 4
         self._dryer_error = None
+        # Slots whose tag was not identified when the preload finished
+        self._unread_tags = set()
 
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
         self.printer.register_event_handler('klippy:disconnect', self._handle_disconnect)
@@ -1265,9 +1284,14 @@ class AceDevice:
             if not hasattr(self, '_last_logged_slot_status'):
                 self._last_logged_slot_status = [None, None, None, None]
             for i, slot in enumerate(slots[:4]):
-                if slot.get('rfid') != 2:
+                rfid = slot.get('rfid')
+                if rfid != 2:
                     self._slot_filament[i] = None
                     self._next_filament_poll[i] = 0.
+                if i in self._unread_tags and rfid != 1:
+                    self._unread_tags.discard(i)
+                    if rfid == 2:
+                        self.set_slot_rfid_info(i)
                 st = slot.get('status')
                 prev = self._last_logged_slot_status[i]
                 if st != prev:
@@ -1784,11 +1808,17 @@ class AceDevice:
                 s.get('remainder'), s.get('rfid'))
 
             if s.get('rfid', 1) != 2:
+                slots = self._info.get('slots') or []
+                if index < len(slots) and slots[index].get('rfid') == 1:
+                    # Still reading the tag, or no tag
+                    self._unread_tags.add(index)
                 return
 
             sku = s.get('sku')
             f_type = s.get('type')
             brand = s.get('brand')
+            if self._is_v2:
+                sku, f_type, brand = _parse_ace2_tag(sku, f_type)
             color_list = s.get('color', [0, 0, 0])
         
             r, g, b = color_list[0], color_list[1], color_list[2]
