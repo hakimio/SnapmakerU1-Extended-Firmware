@@ -143,58 +143,7 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
                                          if abs(coil_freq_end_min - coil_freq_start) >= coil_freq_threshold or \
                                                  abs(coil_freq_end_max - coil_freq_start) >= coil_freq_threshold:
                                              extruded = True
-@@ -1562,17 +1568,29 @@
-                     # The delay here is for the convenience of updating the status to the client
-                     self.reactor.pause(self.reactor.monotonic() + 0.26)
-                     self._set_channel_state(ch, FEED_STA_LOAD_FINISH, True)
--
--                    if self.runout_sensor[ch] is not None and \
--                            self.runout_sensor[ch].get_status(0)['enabled'] == True and \
--                            self.runout_sensor[ch].get_status(0)['filament_detected'] == False:
--                        if self.module_exist[ch] == True and self.config['auto_mode'][ch] == True:
--                            if self._port[ch].get_filament_detected() == False:
--                                self._set_channel_state(ch, FEED_STA_WAIT_INSERT, True)
--                            else:
--                                self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH, True)
-+                    if self.module_exist[ch] == True and self.config['auto_mode'][ch] == True:
-+                        if self._port[ch].get_filament_detected() == False:
-+                            self._set_channel_state(ch, FEED_STA_WAIT_INSERT)
-                         else:
--                            self._set_channel_state(ch, FEED_STA_NONE, True)
-+                            if self.ace_device is not None and not self.ace_device.feeder_mode():
-+                                if self.runout_sensor[ch] is not None and \
-+                                        self.runout_sensor[ch].get_status(0)['enabled'] == True and \
-+                                        self.runout_sensor[ch].get_status(0)['filament_detected'] == True:
-+                                    self._set_channel_state(ch, FEED_STA_LOAD_FINISH, True)
-+                                else:
-+                                    self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH)
-+                            else:
-+
-+                                if self.runout_sensor[ch] is not None and \
-+                                        self.runout_sensor[ch].get_status(0)['enabled'] == True and \
-+                                        self.runout_sensor[ch].get_status(0)['filament_detected'] == False:
-+                                    if self.module_exist[ch] == True and self.config['auto_mode'][ch] == True:
-+                                        if self._port[ch].get_filament_detected() == False:
-+                                            self._set_channel_state(ch, FEED_STA_WAIT_INSERT, True)
-+                                        else:
-+                                            self._set_channel_state(ch, FEED_STA_PRELOAD_FINISH, True)
-+                                    else:
-+                                        self._set_channel_state(ch, FEED_STA_NONE, True)
- 
- 
-                 elif stage == FEED_MANUAL_STAGE_CANCEL:
-@@ -1653,6 +1671,10 @@
- 
-         adc_value = self._port[channel].get_adc_value()
-         present = None
-+        if self.ace_device is not None and not self.ace_device.feeder_mode():
-+            present = "not detected"
-+            return
-+
-         if (self._port[channel].get_filament_detected()):
-             present = "detected"
-         else:
-@@ -1773,7 +1795,7 @@
+@@ -1773,7 +1779,7 @@
              if self.channel_state[channel] == FEED_STA_LOAD_FINISH and self.channel_error[channel] == FEED_OK:
                  return
  
