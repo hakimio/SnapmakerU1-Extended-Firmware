@@ -919,7 +919,8 @@ class AceDevice:
 
         if not self.enable_feed_assist or not self.enable_feeder_mode:
             feeds_to_remove = []
-            for idx in self._active_feeds:
+            # The reader thread removes slots with an error
+            for idx in list(self._active_feeds):
                 if self.get_sensor_state(idx, eventtime):
                     logging.info("ACE: sensor hit, slot %d" % idx)
                     self.send_request(request={"method": "stop_feed_filament", "params": {"index": idx}}, callback=None)
