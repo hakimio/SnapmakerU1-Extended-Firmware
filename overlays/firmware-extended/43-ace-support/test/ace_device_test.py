@@ -342,6 +342,17 @@ class TagTest(AceTestCase):
         slot = self.ace._get_slot_status(0, {"status": "ready", "rfid": 2})
         self.assertEqual((slot["rfid"], slot["filament"]), (1, None))
 
+    def test_temperatures_out_of_range_are_dropped(self):
+        def limits(field, low, high):
+            return message(field, protocol.pb_uint32(1, low)
+                           + protocol.pb_uint32(2, high))
+        tag = protocol._decode_filament_info(
+            limits(6, 1000, 1000) + limits(7, 50, 60))["result"]
+        self.assertEqual(tag["extruder_temp"], {"min": 0, "max": 0})
+        self.assertEqual(tag["hotbed_temp"], {"min": 50, "max": 60})
+        tag = protocol._decode_filament_info(limits(6, 190, 230))["result"]
+        self.assertEqual(tag["extruder_temp"], {"min": 190, "max": 230})
+
     def test_dryer_state_ignores_the_rotation_bits(self):
         status = protocol._decode_status(message(2, protocol.pb_uint32(1, 0x82)))
         self.assertEqual(status["result"]["dryer_status"]["status"], "keeping")

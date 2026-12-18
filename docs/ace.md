@@ -101,6 +101,11 @@ Anycubic format, so the page shows Anycubic. ACE2-Open reports a tag it cannot
 decode by its UID only. Ace Mod shows it as a tag without known filament and
 does not load the spool on insert.
 
+ACE2-Open V1.1.63O reports the wrong colour for Bambu Lab tags. It also
+reports nozzle temperatures that are not real, such as 1000 °C. Ace Mod
+ignores nozzle temperatures outside 150 to 350 °C and bed temperatures above
+150 °C, and the page shows them as **Unavailable**.
+
 When Ace Mod is disabled, or the ACE is disconnected or stops responding, the
 page says so and hides the last values.
 

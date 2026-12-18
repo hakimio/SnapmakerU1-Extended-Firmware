@@ -357,6 +357,16 @@ def _decode_temp(payload):
     }}
 
 
+# Temperatures outside these limits are not real, such as the 1000 that
+# ACE2-Open V1.1.63O reports as the nozzle temperature of Bambu Lab tags
+NOZZLE_TEMP_LIMITS = (150, 350)
+BED_TEMP_LIMITS = (0, 150)
+
+
+def _limited(value, limits):
+    return value if limits[0] <= value <= limits[1] else 0
+
+
 def _decode_filament_info(payload):
     f = pb_decode(payload)
     sku = _pb_first_str(f, 3, '')
@@ -380,13 +390,13 @@ def _decode_filament_info(payload):
     ex_min = ex_max = 0
     if 6 in f:
         ef = pb_decode(f[6][0][1])
-        ex_min = pb_first(ef, 1, 0)
-        ex_max = pb_first(ef, 2, 0)
+        ex_min = _limited(pb_first(ef, 1, 0), NOZZLE_TEMP_LIMITS)
+        ex_max = _limited(pb_first(ef, 2, 0), NOZZLE_TEMP_LIMITS)
     bd_min = bd_max = 0
     if 7 in f:
         hf = pb_decode(f[7][0][1])
-        bd_min = pb_first(hf, 1, 0)
-        bd_max = pb_first(hf, 2, 0)
+        bd_min = _limited(pb_first(hf, 1, 0), BED_TEMP_LIMITS)
+        bd_max = _limited(pb_first(hf, 2, 0), BED_TEMP_LIMITS)
 
     # v2 diameter is uint32 in 0.01 mm (175 -> 1.75 mm);
     diam_raw = cast(int, pb_first(f, 8, 175))
