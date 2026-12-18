@@ -49,6 +49,10 @@ ASSIST_RETRY_DELAY = 2.0    # after a refusal
 ASSIST_REPLY_TIMEOUT = 4.0  # without an answer
 
 # Dryer states of both protocols in which the dryer is off.
+# Seat press before the load extrudes, see seat_press
+SEAT_PRESS_SPEED = 20.    # ACE feed, mm/s
+SEAT_PRESS_EXTRUDE_RATE = 300  # extruder, mm/min
+
 DRYER_OFF_STATUSES = {'stop', 'free', 'stopping', 'ptc_error', 'ntc_error'}
 
 
@@ -142,6 +146,8 @@ class AceDevice:
         self.force_generic = config.getboolean('force_generic', False)
         self.auto_load_on_insert = config.getboolean(
             'auto_load_on_insert', True)
+        self.seat_press_length = config.getint(
+            'seat_press_length', 20, minval=0, maxval=100)
         
 
         
@@ -1230,6 +1236,33 @@ class AceDevice:
         self.send_request(request={'method': 'stop_feed_filament',
                                    'params': {'index': idx}}, callback=None)
         self._feed_after_preload[idx] = eventtime
+
+
+    def seat_press(self, idx):
+        """Push the filament tip into the extruder gears.
+
+        The ACE stops feeding when the toolhead sensor triggers, which leaves
+        the tip above the gears. The first pushes of the load then turn the
+        gears without moving filament. The load in filament_feed.py calls
+        this after heating: the ACE feeds while the extruder turns, as in the
+        seat press of multiACE. The ACE 2 stops feeding at resistance.
+        """
+        length = self.seat_press_length
+        if not length:
+            return
+        logging.info("ACE: slot %d seat press %d mm", idx, length)
+        self.send_request(request={'method': 'feed_filament', 'params': {
+            'index': idx, 'length': length, 'speed': int(SEAT_PRESS_SPEED)}},
+            callback=None)
+        end = self.reactor.monotonic() + length / SEAT_PRESS_SPEED + 1.
+        self.gcode.run_script_from_command(
+            "M83\nG1 E%d F%d" % (length, SEAT_PRESS_EXTRUDE_RATE))
+        self.printer.lookup_object('toolhead').wait_moves()
+        self.reactor.pause(max(end, self.reactor.monotonic()))
+        if self._slot_state(idx) == 'feeding':
+            self.send_request(request={'method': 'stop_feed_filament',
+                                       'params': {'index': idx}},
+                              callback=None)
 
 
     def _feed_channel(self, idx):

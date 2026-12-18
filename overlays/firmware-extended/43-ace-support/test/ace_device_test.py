@@ -86,6 +86,10 @@ class Reactor:
     def register_callback(self, callback, waketime=NOW):
         self.async_callbacks.append(callback)
 
+    def pause(self, waketime):
+        self.now = max(self.now, waketime)
+        return self.now
+
 
 class AceTestCase(unittest.TestCase):
     def setUp(self):
@@ -450,6 +454,32 @@ class InsertTest(AceTestCase):
         moves()
         self.tick()
         self.assertEqual(moves(), [("feed_filament", 0)])
+
+
+class SeatPressTest(AceTestCase):
+    def press(self, slot_status, **options):
+        self.make_ace(**options)
+        self.report((slot_status, IDENTIFIED))
+        self.ace.seat_press(0)
+        requests = []
+        while not self.ace._queue.empty():
+            request = self.ace._queue.get()[0]
+            requests.append((request["method"], request["params"]))
+        moves = [call.args[0] for call in
+                 self.gcode.run_script_from_command.call_args_list]
+        return requests, moves
+
+    def test_ace_feeds_while_the_extruder_turns(self):
+        requests, moves = self.press(FEEDING)
+        self.assertEqual(requests, [
+            ("feed_filament", {"index": 0, "length": 20, "speed": 20}),
+            ("stop_feed_filament", {"index": 0})])
+        self.assertEqual(moves, ["M83\nG1 E20 F300"])
+        # The ACE already stopped at resistance
+        requests, moves = self.press(READY)
+        self.assertEqual([method for method, _ in requests], ["feed_filament"])
+        # Turned off
+        self.assertEqual(self.press(FEEDING, seat_press_length=0), ([], []))
 
 
 class FakePort:

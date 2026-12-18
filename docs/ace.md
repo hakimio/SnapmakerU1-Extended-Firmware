@@ -49,6 +49,20 @@ select **Load filament**. To turn off the automatic load, set
 `auto_load_on_insert: False` in `ace_device.cfg`. It has no effect when
 `enable_feeder_mode` is on.
 
+### How the load checks the filament
+
+The ACE stops feeding when the toolhead sensor triggers, which leaves the
+filament tip above the extruder gears. After heating, Ace Mod feeds
+`seat_press_length` mm, 20 by default, while the extruder turns, so the tip
+reaches the gears. Set it to `0` to turn this off.
+
+The printer then pushes 20 mm at a time until the nozzle sensor shows that
+filament comes out, and then purges. With the ACE, the nozzle sensor can
+confirm the first push. If the first two pushes are not confirmed, the
+printer pushes again without first wiping the nozzle and pushing 40 mm. These
+changes apply to every load from the ACE, not only on insert, and not when
+`enable_feeder_mode` is on.
+
 ## Web page
 
 Open `http://<printer-ip>/ace/`, or use the **Anycubic ACE** link in Firmware
