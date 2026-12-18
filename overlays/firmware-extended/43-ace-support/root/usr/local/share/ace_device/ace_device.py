@@ -232,6 +232,11 @@ class AceDevice:
         self._next_insert_poll = [0.] * 4
         self._loading_on_insert = [False] * 4
         self._feed_after_preload = {}
+        # Tags read by Ace Mod, kept while the slot holds filament. The ACE
+        # forgets a tag when Ace Mod stops its preload.
+        self._tags_path = os.path.join(
+            self.printer.get_snapmaker_config_dir(), 'ace_tags.json')
+        self._saved_tags = self._load_tags()
         # Slots whose tag was not identified when the preload finished
         self._unread_tags = set()
 
@@ -1415,6 +1420,7 @@ class AceDevice:
                 rfid = slot.get('rfid')
                 if rfid == 0:
                     self._insert_tag_wait.discard(i)
+                    self._forget_tag(i)
                 if rfid != 2:
                     self._slot_filament[i] = None
                     self._next_filament_poll[i] = 0.
@@ -1743,6 +1749,41 @@ class AceDevice:
         result = response.get('result') or {}
         if result.get('rfid') == 2:
             self._slot_filament[idx] = result
+            self._save_tag(idx, result)
+
+
+    def _load_tags(self):
+        try:
+            with open(self._tags_path) as f:
+                return {int(i): tag for i, tag in json.load(f).items()}
+        except FileNotFoundError:
+            return {}
+        except Exception as e:
+            logging.warning("ACE: cannot read %s: %s", self._tags_path, e)
+            return {}
+
+
+    def _write_tags(self):
+        temp_path = self._tags_path + '.tmp'
+        try:
+            with open(temp_path, 'w') as f:
+                json.dump(self._saved_tags, f)
+            os.replace(temp_path, self._tags_path)
+        except Exception as e:
+            logging.warning("ACE: cannot write %s: %s", self._tags_path, e)
+
+
+    def _save_tag(self, idx, details):
+        # Compare as JSON, which is how a saved tag is read back
+        details = json.loads(json.dumps(details))
+        if self._saved_tags.get(idx) != details:
+            self._saved_tags[idx] = details
+            self._write_tags()
+
+
+    def _forget_tag(self, idx):
+        if self._saved_tags.pop(idx, None) is not None:
+            self._write_tags()
 
 
     def _store_temps(self, _ace, response):
@@ -1800,8 +1841,11 @@ class AceDevice:
     def _get_slot_status(self, idx, slot):
         rfid = slot.get('rfid')
         filament = None
-        details = self._slot_filament[idx]
-        if rfid == 2 and details:
+        details = self._slot_filament[idx] if rfid == 2 else None
+        if rfid and not details:
+            # A tag the ACE no longer reports, see _saved_tags
+            details = self._saved_tags.get(idx)
+        if details:
             color = details.get('color')
             filament = {
                 'type': details.get('type') or None,
@@ -1977,6 +2021,7 @@ class AceDevice:
                     # Still reading the tag, or no tag
                     self._unread_tags.add(index)
                 return
+            self._save_tag(index, s)
 
             sku = s.get('sku')
             f_type = s.get('type')

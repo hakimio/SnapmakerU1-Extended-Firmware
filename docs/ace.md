@@ -63,6 +63,12 @@ It shows:
 - The filament in each slot with an RFID tag the ACE can identify
 - The dryer state, target temperature and time left
 
+The ACE 2 forgets the tag of a spool once Ace Mod stops its preload to load
+the spool. Ace Mod saves the tag details in `config/snapmaker/ace_tags.json`
+and shows them until the slot is empty. If you swap a spool while the printer
+is off, the page shows the previous spool until you take the new one out and
+insert it again.
+
 Values the ACE does not report are shown as **Unavailable**. The ACE 2 does not
 report the brand of a spool, so the printer uses `Generic`. The ACE 1 has no
 humidity reading. The box, heater and environment temperatures are read from

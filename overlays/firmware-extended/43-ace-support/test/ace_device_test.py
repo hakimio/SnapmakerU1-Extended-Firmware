@@ -17,6 +17,7 @@ import importlib
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -88,6 +89,9 @@ class Reactor:
 
 class AceTestCase(unittest.TestCase):
     def setUp(self):
+        config_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(config_dir.cleanup)
+        self.config_dir = config_dir.name
         self.devices = [ACE2]
         self.velocity = 0.
         self.extruder = "extruder"
@@ -117,6 +121,7 @@ class AceTestCase(unittest.TestCase):
             "motion_report": motion_report, "toolhead": toolhead,
             "filament_detect": self.filament_detect}
         printer = mock.MagicMock()
+        printer.get_snapmaker_config_dir.return_value = self.config_dir
         printer.get_reactor.return_value = self.reactor
         printer.lookup_object = lambda name, default=None: objects.get(
             name, default)
@@ -381,6 +386,26 @@ class InsertTest(AceTestCase):
         self.answer_tag_requests(self.TAG)
         self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
         self.gcode.respond_raw.assert_not_called()
+
+    def page_sku(self):
+        slot = self.ace._get_slot_status(0, self.ace._info["slots"][0])
+        return slot["filament"] and slot["filament"]["sku"]
+
+    def test_web_page_keeps_a_tag_the_ace_forgets(self):
+        self.insert()
+        self.answer_poll(self.TAG)
+        # Stopping the preload makes the ACE forget the tag
+        self.report((READY, UNKNOWN))
+        self.assertEqual(self.page_sku(), "A19-W00")
+        # Also after a restart of Klipper
+        self.make_ace()
+        self.report((READY, UNKNOWN))
+        self.assertEqual(self.page_sku(), "A19-W00")
+        # Until the slot is empty
+        self.report((READY, EMPTY))
+        self.make_ace()
+        self.report((READY, UNKNOWN))
+        self.assertIsNone(self.page_sku())
 
     def test_load_starts_after_the_preload_without_an_early_tag(self):
         self.insert()
