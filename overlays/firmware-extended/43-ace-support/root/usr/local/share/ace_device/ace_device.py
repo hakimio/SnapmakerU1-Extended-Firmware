@@ -56,13 +56,15 @@ def _parse_ace2_tag(sku, f_type):
     """Return the vendor, type and subtype of a tag read by the ACE 2.
 
     The ACE 2 does not report the brand. The product code does not tell it
-    either, as tags of other brands need an Anycubic code such as AHPLBK-101
-    to be accepted. The type can include the subtype, such as "PLA Matte".
+    either: tags of other brands need an Anycubic code such as AHPLBK-101 to
+    be accepted, and modified ACE 2 firmware reports the codes of other
+    brands, such as A19-W00 on a Bambu Lab spool. The type can include the
+    subtype, such as "PLA Matte".
     """
     f_type, _, subtype = f_type.strip().partition(' ')
     if f_type.endswith('+'):
         f_type, subtype = f_type[:-1], ('Plus ' + subtype).strip()
-    if not sku or re.fullmatch(r'[A-Z]{3,8}\d{0,2}-A?\d{3}', sku):
+    if not sku or any(c.isdigit() for c in sku):
         sku = 'Generic'
     return sku, f_type, subtype.strip()
 

@@ -301,6 +301,7 @@ class TagTest(AceTestCase):
                 (("AHPLBK-105", "PLA"), ("Generic", "PLA", "")),
                 (("HPL17-107", "PLA Basic"), ("Generic", "PLA", "")),
                 (("AHPLBK-A106", "PLA+"), ("Generic", "PLA", "Plus")),
+                (("A19-W00", "PLA Pure"), ("Generic", "PLA", "Pure")),
                 (("Snapmaker", "PLA Matte"), ("Snapmaker", "PLA", "Matte")),
                 (("", "TPU 95A"), ("Generic", "TPU", "95A")),
                 (("Sunlu", "PETG-CF"), ("Sunlu", "PETG-CF", ""))):
