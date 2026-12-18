@@ -38,6 +38,14 @@ spool, while the ACE still pulls the filament in. Ace Mod stops the ACE before
 it feeds the filament to the toolhead, and does not report the failed preload
 of the ACE as an error.
 
+The ACE 2 keeps the tag of the last spool in each slot, and can report it
+early in the preload of the next spool. Ace Mod does not use a tag read
+during the preload if it is the same as the last tag of that slot. It waits
+until the ACE ends the preload, about 35 seconds. So a spool inserted again
+in the slot it was taken from loads later. With ACE2-Open firmware, Ace Mod
+makes the ACE forget the tag when the slot is empty, and every spool loads
+early.
+
 Ace Mod starts the load only when:
 
 - No print is running or paused, and the printer is idle

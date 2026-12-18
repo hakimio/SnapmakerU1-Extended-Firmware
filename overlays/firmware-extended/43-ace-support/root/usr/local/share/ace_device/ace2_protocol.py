@@ -36,6 +36,7 @@ CMD_DRYING                = 11
 CMD_GET_FILAMENT_INFO     = 13
 CMD_SET_FEED_CHECK        = 19
 CMD_GET_TEMP              = 64
+CMD_FILAMENT_IDENTIFY     = 68
 
 
 # FeedOrRollbackRequest.mode values
@@ -504,6 +505,16 @@ def encode_v1_request(request):
     if method == 'get_filament_info':
         idx = int(params.get('index', 0))
         return CMD_GET_FILAMENT_INFO, pb_uint32(1, idx), _decode_filament_info
+
+    if method == 'clear_tag_cache':
+        # ACE2-Open: op 8 of its RC522 passthrough, which takes an index of 4
+        # or more. It clears the tag the ACE keeps for the slot. Stock
+        # firmware rejects the index with code 1.
+        idx = int(params.get('index', 0))
+        reader = 1 if idx >= 2 else 0
+        index = 0x80000000 | (reader << 24) | (8 << 16) | (idx << 8)
+        return (CMD_FILAMENT_IDENTIFY, pb_uint32(1, index),
+                _decode_filament_info)
 
     if method == 'drying':
         temp = int(params.get('temp', 0))

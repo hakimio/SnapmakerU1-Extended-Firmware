@@ -77,6 +77,12 @@ def _parse_ace2_tag(sku, f_type):
     return sku, f_type, subtype.strip()
 
 
+def _tag_key(tag):
+    """What tells two tags apart, from a get_filament_info result."""
+    return (tag.get('format'), tag.get('sku'), tag.get('type'),
+            tuple(tag.get('color') or ()))
+
+
 def _guess_version_from_path(path):
     if not path:
         return None
@@ -249,10 +255,17 @@ class AceDevice:
         self._saved_tags = self._load_tags()
         # Slots whose tag was not identified when the preload finished
         self._unread_tags = set()
-        # Asked for in _next_poll
+        # The last tag the ACE reported for each slot. The ACE keeps it after
+        # the spool is removed, and reports it early in the next preload.
+        self._last_ace_tag = {i: _tag_key(tag)
+                              for i, tag in self._saved_tags.items()}
+        self._stale_tag_seen = set()
+        # ACE2-Open firmware can clear that tag, see _clear_tag_cache
         self._firmware = None
         self._info_requests = 0
         self._next_info_poll = 0.
+        self._can_clear_tag_cache = True
+        self._tag_cache_cleared = [False] * 4
 
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
         self.printer.register_event_handler('klippy:disconnect', self._handle_disconnect)
@@ -951,6 +964,8 @@ class AceDevice:
                     self._firmware = None
                     self._info_requests = 0
                     self._next_info_poll = 0.
+                    self._can_clear_tag_cache = True
+                    self._tag_cache_cleared = [False] * 4
                     self.send_request(
                         request={'method': 'set_feed_check',
                                  'params': {
@@ -1350,6 +1365,15 @@ class AceDevice:
         result = response.get('result') or {}
         if idx not in self._insert_tag_wait or result.get('rfid') != 2:
             return
+        if _tag_key(result) == self._last_ace_tag.get(idx):
+            # Most likely the spool that was in the slot before. The ACE
+            # reports the new tag when it finishes the preload.
+            if idx not in self._stale_tag_seen:
+                self._stale_tag_seen.add(idx)
+                logging.info("ACE: slot %d reports the tag of the last spool "
+                             "(%s), waiting for the preload to end",
+                             idx, result.get('sku'))
+            return
         self._insert_tag_wait.discard(idx)
         logging.info("ACE: slot %d tag known during the preload", idx)
         self.set_slot_rfid_info(idx, load=True)
@@ -1465,6 +1489,12 @@ class AceDevice:
                 if rfid == 0:
                     self._insert_tag_wait.discard(i)
                     self._forget_tag(i)
+                    if (self._may_clear_tag_cache()
+                            and not self._tag_cache_cleared[i]):
+                        self._tag_cache_cleared[i] = True
+                        self._clear_tag_cache(i)
+                elif rfid is not None:
+                    self._tag_cache_cleared[i] = False
                 if rfid != 2:
                     self._slot_filament[i] = None
                     self._next_filament_poll[i] = 0.
@@ -1483,6 +1513,7 @@ class AceDevice:
                         # The ACE 2 reports the tag as identified only when
                         # its preload ends, but can answer earlier
                         self._insert_tag_wait.add(i)
+                        self._stale_tag_seen.discard(i)
                     if (i in self._retract_in_progress
                             and st in ('empty', 'ready')):
                         logging.info(
@@ -1813,9 +1844,38 @@ class AceDevice:
                      self._firmware, result.get('boot_version'))
 
 
+    def _may_clear_tag_cache(self):
+        # Also try when the version is not known yet. Other firmware rejects
+        # the request, see _clear_tag_cache.
+        return (self._is_v2 and self._can_clear_tag_cache
+                and (self._firmware is None or self._firmware.endswith('O')))
+
+
+    def _clear_tag_cache(self, idx):
+        """Make the ACE2-Open firmware forget the tag of an empty slot.
+
+        The ACE keeps the tag of the last spool, and reports it early in the
+        preload of the next one.
+        """
+        def _callback(_ace, response):
+            code = (response.get('result') or {}).get('code')
+            if code == 0:
+                self._last_ace_tag.pop(idx, None)
+                logging.info("ACE: cleared the tag kept for slot %d", idx)
+            elif self._can_clear_tag_cache:
+                # Firmware other than ACE2-Open answers code 1
+                self._can_clear_tag_cache = False
+                logging.info("ACE: the ACE 2 firmware cannot clear the tag "
+                             "kept for slot %d (code %s)", idx, code)
+        self.send_request(request={'method': 'clear_tag_cache',
+                                   'params': {'index': idx}},
+                          callback=_callback)
+
+
     def _store_filament(self, idx, response):
         result = response.get('result') or {}
         if result.get('rfid') == 2:
+            self._last_ace_tag[idx] = _tag_key(result)
             self._slot_filament[idx] = result
             self._save_tag(idx, result)
         elif result.get('format') in ace2_protocol.TAG_FORMATS_WITHOUT_DETAILS:
@@ -1916,7 +1976,7 @@ class AceDevice:
         if details and details.get('rfid') != 2:
             # A tag without filament details, see _store_filament
             rfid, details = 1, None
-        elif rfid and not details:
+        elif rfid and not details and slot.get('status') != 'preload':
             # A tag the ACE no longer reports, see _saved_tags
             details = self._saved_tags.get(idx)
         if details:
@@ -2095,6 +2155,7 @@ class AceDevice:
                     # Still reading the tag, or no tag
                     self._unread_tags.add(index)
                 return
+            self._last_ace_tag[index] = _tag_key(s)
             self._save_tag(index, s)
 
             sku = s.get('sku')

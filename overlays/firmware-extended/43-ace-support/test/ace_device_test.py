@@ -260,7 +260,8 @@ class AssistTest(AceTestCase):
                 self.callbacks[-1](self.ace, {"code": 2})
                 self.report(state)
                 self.tick(10)
-                self.assertEqual(self.sent(), [])
+                self.assertEqual([request for request in self.sent()
+                                  if request[0] != "clear_tag_cache"], [])
 
 
 class SlotErrorTest(AceTestCase):
@@ -454,6 +455,59 @@ class InsertTest(AceTestCase):
         self.answer_tag_requests(self.TAG)
         self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
         self.gcode.respond_raw.assert_not_called()
+
+    def reinsert(self, firmware, clear_reply=b""):
+        """Load a spool, then remove it and insert another."""
+        self.insert()
+        if firmware is not None:
+            self.ace._store_firmware(
+                self.ace, protocol._decode_info(message(1, firmware)))
+        self.answer_poll(self.TAG)
+        self.gcode.run_script.reset_mock()
+        self.channel.channel_state[0] = "wait_insert"
+        self.report((READY, EMPTY))
+        self.run_callbacks()
+        requests = self.sent()
+        for request, callback in zip(requests, self.callbacks):
+            if request[0] == "clear_tag_cache":
+                callback(self.ace,
+                         protocol._decode_filament_info(clear_reply))
+        self.reactor.now += 1
+        self.report((PRELOADING, IDENTIFYING))
+        return requests
+
+    def test_tag_of_the_last_spool_is_not_loaded(self):
+        requests = self.reinsert(b"V1.1.31")
+        self.assertNotIn(("clear_tag_cache", 0), requests)
+        # The ACE reports the tag of the removed spool early in the preload
+        self.answer_poll(self.TAG)
+        self.gcode.run_script.assert_not_called()
+        self.assertIsNone(self.page_sku())
+        # A tag that differs is the new spool's
+        self.reactor.now += 1
+        self.answer_poll(protocol._decode_filament_info(
+            message(3, b"A00-R0") + message(4, b"PLA Basic")))
+        self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
+
+    def test_ace2_open_forgets_the_tag_of_an_empty_slot(self):
+        requests = self.reinsert(b"V1.1.63O")
+        self.assertIn(("clear_tag_cache", 0), requests)
+        # So the same spool inserted again is loaded early
+        self.answer_poll(self.TAG)
+        self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
+        cmd, payload, _ = protocol.encode_v1_request(
+            {"method": "clear_tag_cache", "params": {"index": 2}})
+        self.assertEqual((cmd, payload),
+                         (68, protocol.pb_uint32(1, 0x81080200)))
+
+    def test_other_firmware_rejects_the_clear_once(self):
+        # Before the ACE reports its version
+        requests = self.reinsert(None, protocol.pb_uint32(12, 1))
+        self.assertIn(("clear_tag_cache", 0), requests)
+        self.answer_poll(self.TAG)
+        self.gcode.run_script.assert_not_called()
+        self.report((READY, EMPTY))
+        self.assertNotIn(("clear_tag_cache", 0), self.sent())
 
     def test_no_load_during_a_print(self):
         self.insert()
