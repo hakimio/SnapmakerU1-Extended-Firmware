@@ -1,5 +1,5 @@
-ace_device.py,10,/home/lava/klipper/klippy/extras
-ace2_protocol.py,2,/home/lava/klipper/klippy/extras
-filament_detect.py,3,/home/lava/klipper/klippy/extras
-filament_entangle_detect.py,3,/home/lava/klipper/klippy/extras
-filament_feed.py,3,/home/lava/klipper/klippy/extras
+ace_device.py,/home/lava/klipper/klippy/extras
+ace2_protocol.py,/home/lava/klipper/klippy/extras
+filament_detect.py,/home/lava/klipper/klippy/extras
+filament_entangle_detect.py,/home/lava/klipper/klippy/extras
+filament_feed.py,/home/lava/klipper/klippy/extras
