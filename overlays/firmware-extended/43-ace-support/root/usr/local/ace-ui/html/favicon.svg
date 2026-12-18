@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <!-- An ACE 2 with four spools behind its lid -->
+  <rect x="9" y="52" width="10" height="3" rx="1" fill="#1f2226"/>
+  <rect x="45" y="52" width="10" height="3" rx="1" fill="#1f2226"/>
+  <rect x="3" y="31" width="58" height="22" rx="5" fill="#45494f"/>
+  <rect x="6" y="40" width="52" height="10" rx="3" fill="#55595f"/>
+  <rect x="9" y="8" width="46" height="6" rx="2" fill="#3c4046"/>
+  <rect x="4" y="11" width="56" height="26" rx="5" fill="#2b2e33"/>
+  <rect x="7" y="14" width="50" height="20" rx="2" fill="#0b0c0d"/>
+  <path d="M7 30.5V16a2 2 0 0 1 2-2h46a2 2 0 0 1 2 2v14.5z" fill="#121416"/>
+  <rect x="9" y="15.5" width="9" height="15" rx="2" fill="#ff4d4d"/>
+  <rect x="21.5" y="15.5" width="9" height="15" rx="2" fill="#3ddc60"/>
+  <rect x="34" y="15.5" width="9" height="15" rx="2" fill="#ffd23f"/>
+  <rect x="46.5" y="15.5" width="9" height="15" rx="2" fill="#29b6f6"/>
+  <g fill="#f08a3c">
+    <rect x="12.2" y="28.5" width="2.6" height="2.5" rx="0.5"/>
+    <rect x="24.7" y="28.5" width="2.6" height="2.5" rx="0.5"/>
+    <rect x="37.2" y="28.5" width="2.6" height="2.5" rx="0.5"/>
+    <rect x="49.7" y="28.5" width="2.6" height="2.5" rx="0.5"/>
+  </g>
+  <rect x="25" y="34.75" width="14" height="4.5" rx="2.25" fill="#f2f2f2"/>
+  <rect x="31.5" y="35.75" width="1" height="2.5" fill="#2b2e33"/>
+  <rect x="52" y="42" width="3.5" height="3.5" rx="0.5" fill="#ff6a13"/>
+</svg>

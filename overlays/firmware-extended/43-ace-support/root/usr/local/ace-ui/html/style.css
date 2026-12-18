@@ -57,7 +57,8 @@ header {
 #theme svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 [data-theme=light] .sun, [data-theme=dark] .moon { display: none; }
 
-h1 { color: var(--accent); font-size: 22px; white-space: nowrap; }
+h1 { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 22px; white-space: nowrap; }
+h1 img { width: 32px; height: 32px; }
 h2 { font-size: 16px; margin-bottom: 12px; }
 a { color: var(--accent); }
 

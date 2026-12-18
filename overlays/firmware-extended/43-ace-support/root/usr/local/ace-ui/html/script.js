@@ -294,8 +294,6 @@ function slotCard(index, slot) {
             ['Brand', filament.brand === 'AC' ? 'Anycubic' : filament.brand],
             ['SKU', filament.sku],
             ['Color', filament.color],
-            ['Spool length', unit(filament.total, ' m')],
-            ['Remaining', unit(filament.remainder, ' m')],
             ['Nozzle', range(filament.extruder_temp, ' °C')],
             ['Bed', range(filament.hotbed_temp, ' °C')]);
     }
