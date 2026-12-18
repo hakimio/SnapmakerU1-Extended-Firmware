@@ -28,6 +28,27 @@ again and starts feed assist when the extruder next pushes filament. Until then
 the extruder pulls the filament without help. A load, unload or retract that was
 interrupted does not continue, so start it again.
 
+## Load a spool
+
+When you insert a spool with an RFID tag the ACE can read, Ace Mod sends the
+filament details to the printer and starts the same load as **Load filament**
+on the screen. The printer homes, heats, feeds the filament to the toolhead and
+purges. With an ACE 2 the load starts about a second after you insert the
+spool, while the ACE still pulls the filament in. Ace Mod stops the ACE before
+it feeds the filament to the toolhead, and does not report the failed preload
+of the ACE as an error.
+
+Ace Mod starts the load only when:
+
+- No print is running or paused, and the printer is idle
+- Auto load is on for that extruder
+- The printer does not report filament loaded in that extruder
+
+For a spool without a readable tag, choose the filament on the screen and
+select **Load filament**. To turn off the automatic load, set
+`auto_load_on_insert: False` in `ace_device.cfg`. It has no effect when
+`enable_feeder_mode` is on.
+
 ## Web page
 
 Open `http://<printer-ip>/ace/`, or use the **Anycubic ACE** link in Firmware

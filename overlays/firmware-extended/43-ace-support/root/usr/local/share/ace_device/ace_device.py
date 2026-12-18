@@ -140,6 +140,8 @@ class AceDevice:
         self.enable_feeder_mode = config.getboolean('enable_feeder_mode', False)
         self.disable_u1_rfid = config.getboolean('disable_u1_rfid', False)
         self.force_generic = config.getboolean('force_generic', False)
+        self.auto_load_on_insert = config.getboolean(
+            'auto_load_on_insert', True)
         
 
         
@@ -225,6 +227,11 @@ class AceDevice:
         self._slot_filament = [None] * 4
         self._next_filament_poll = [0.] * 4
         self._dryer_error = None
+        # Loading a newly inserted spool, see _start_auto_load
+        self._insert_tag_wait = set()
+        self._next_insert_poll = [0.] * 4
+        self._loading_on_insert = [False] * 4
+        self._feed_after_preload = {}
         # Slots whose tag was not identified when the preload finished
         self._unread_tags = set()
 
@@ -909,6 +916,7 @@ class AceDevice:
                 self._temps = {}
                 self._slot_filament = [None] * 4
                 self._next_filament_poll = [0.] * 4
+                self._insert_tag_wait.clear()
                 self._connected = True
                 # The device forgets any in-flight assist on a reconnect, so
                 # drop our local belief that those slots are still assisting.
@@ -1033,6 +1041,15 @@ class AceDevice:
                 self._active_feeds.discard(idx)
                 self._feed_start_times.pop(idx, None)
 
+            for idx, since in list(self._feed_after_preload.items()):
+                if self._slot_state(idx) == 'preload':
+                    if eventtime - since > 5.:
+                        self._stop_preload(idx, eventtime)
+                    continue
+                del self._feed_after_preload[idx]
+                logging.info("ACE: slot %d preload ended, feeding", idx)
+                self._feed_to_toolhead(idx, eventtime)
+
 
         self.update_sensors(eventtime)
 
@@ -1114,20 +1131,16 @@ class AceDevice:
                                 logging.info("ACE: [SERIAL] -> LOAD_SLOT=%d", idx)
                                 if self.enable_feed_assist and self.enable_feeder_mode:
                                     self._start_feed_assist(idx, why='load_feeding')
+                                elif self._slot_state(idx) == 'preload':
+                                    # Loading on insert, see _start_auto_load
+                                    self._stop_preload(idx, eventtime)
                                 else:
-                                    if not self.get_sensor_state(idx, eventtime):
-                                        self.send_request(request = {"method": "feed_filament", "params": {"index": idx, "length": 3000, "speed": 60}}, callback = None)
-                                        self._clear_assist_tracking(idx)
-                                        self._feed_start_times[idx] = eventtime
-                                        self._active_feeds.add(idx)
-                                    else:
-                                        logging.info("ACE: sensor hit %d (load feeding stage)" % idx)
-                                        self.send_request(request = {"method": "stop_feed_filament", "params": {"index": idx}}, callback = None)
-                                        self._clear_assist_tracking(idx)
+                                    self._feed_to_toolhead(idx, eventtime)
                                 self._processed_extruders.add(gate_key)
 
                             elif actual_stage == "load_fail":
                                 logging.info("ACE: [SERIAL] -> FAILED_SLOT=%d", idx)
+                                self._feed_after_preload.pop(idx, None)
                                 if self.enable_feed_assist and self.enable_feeder_mode:
                                     self._stop_feed_assist(idx, why='load_fail')
                                 else:
@@ -1185,6 +1198,114 @@ class AceDevice:
         return eventtime + 0.25
 
 
+    def _feed_to_toolhead(self, idx, eventtime):
+        if not self.get_sensor_state(idx, eventtime):
+            self.send_request(request = {"method": "feed_filament", "params": {"index": idx, "length": 3000, "speed": 60}}, callback = None)
+            self._clear_assist_tracking(idx)
+            self._feed_start_times[idx] = eventtime
+            self._active_feeds.add(idx)
+        else:
+            logging.info("ACE: sensor hit %d (load feeding stage)" % idx)
+            self.send_request(request = {"method": "stop_feed_filament", "params": {"index": idx}}, callback = None)
+            self._clear_assist_tracking(idx)
+
+
+    def _slot_state(self, idx):
+        slots = (self._info or {}).get('slots') or []
+        return slots[idx].get('status') if idx < len(slots) else None
+
+
+    def _stop_preload(self, idx, eventtime):
+        """Stop the preload of the ACE so that the load can feed.
+
+        The ACE ignores a stop sent right at the start of its preload, so the
+        stop is sent again every 5 s until the preload ends.
+        """
+        logging.info("ACE: slot %d is still in its preload, stopping it", idx)
+        self.send_request(request={'method': 'stop_feed_filament',
+                                   'params': {'index': idx}}, callback=None)
+        self._feed_after_preload[idx] = eventtime
+
+
+    def _feed_channel(self, idx):
+        fd = self.printer.lookup_object('filament_detect', None)
+        for _, f_obj in getattr(fd, 'filament_feed_objects', None) or []:
+            for ch, extruder in enumerate(f_obj.filament_ch):
+                if extruder == idx:
+                    return f_obj, ch
+        return None
+
+
+    def _auto_load_blocker(self, idx):
+        """Why a newly inserted spool cannot be loaded now, or None."""
+        if not self.auto_load_on_insert:
+            return 'auto_load_on_insert is off'
+        if self.enable_feeder_mode:
+            return 'feeder mode is on'
+        found = self._feed_channel(idx)
+        if found is None:
+            return 'no filament_feed channel'
+        f_obj, ch = found
+        if not f_obj.config['auto_mode'][ch]:
+            return 'auto load is off on the printer'
+        state = str(f_obj.channel_state[ch])
+        if state == 'load_finish':
+            return 'the printer reports the filament as loaded'
+        if not (state in ('inited', 'wait_insert')
+                or state.endswith('_finish') or state.endswith('_fail')):
+            return 'the channel is busy (%s)' % state
+        print_stats = self.printer.lookup_object('print_stats', None)
+        if print_stats is not None and print_stats.get_status(
+                self.reactor.monotonic()).get('state') in ('printing',
+                                                           'paused'):
+            return 'a print is running'
+        msm = self.printer.lookup_object('machine_state_manager', None)
+        if msm is not None:
+            main_state = str(msm.get_status().get('main_state'))
+            if main_state != 'IDLE':
+                return 'the printer is busy (%s)' % main_state
+        return None
+
+
+    def _start_auto_load(self, idx):
+        """Load a newly inserted spool as Load filament on the screen does.
+
+        Runs once the tag is known, which on the ACE 2 can be at the start of
+        its preload. The preload of the ACE ends with preload_error when
+        nothing stops it. The load homes and picks the tool meanwhile, and
+        stops the preload before it feeds.
+        """
+        if self._loading_on_insert[idx]:
+            return
+        why = self._auto_load_blocker(idx)
+        if why:
+            logging.info("ACE: not loading slot %d on insert: %s", idx, why)
+            return
+        f_obj, ch = self._feed_channel(idx)
+        if str(f_obj.channel_state[ch]) != 'preload_finish':
+            f_obj._set_channel_state(ch, 'preload_finish')
+        self._loading_on_insert[idx] = True
+        command = 'FEED_AUTO MODULE=%s CHANNEL=%d LOAD=1' % (
+            f_obj.module_name, ch)
+        logging.info("ACE: loading slot %d on insert: %s", idx, command)
+
+        def run(_eventtime):
+            try:
+                self.gcode.run_script(command)
+            except Exception as e:
+                logging.error("ACE: loading slot %d failed: %s", idx, e)
+        self.reactor.register_callback(run)
+
+
+    def _insert_tag_reply(self, idx, response):
+        result = response.get('result') or {}
+        if idx not in self._insert_tag_wait or result.get('rfid') != 2:
+            return
+        self._insert_tag_wait.discard(idx)
+        logging.info("ACE: slot %d tag known during the preload", idx)
+        self.set_slot_rfid_info(idx, load=True)
+
+
     def is_ready(self):
         return self._connected and bool(self._info)
 
@@ -1208,6 +1329,8 @@ class AceDevice:
                 if self._last_filament_status[i] != 'empty':
                     self.clear_slot_rfid_info(i)
                     logging.info("ACE: Slot %d empty." % i)
+                self._loading_on_insert[i] = False
+                self._feed_after_preload.pop(i, None)
                 self.auto_feed_step[i] = 0
                 self.feed_sent[i] = False
                 self._last_filament_status[i] = 'empty'
@@ -1226,7 +1349,8 @@ class AceDevice:
                 elif (prev_status == 'preload'
                         and current_status in ACE_ERROR_STATUSES):
                     # The tag can be known although the preload failed
-                    self.set_slot_rfid_info(i)
+                    self.set_slot_rfid_info(
+                        i, load=not self._loading_on_insert[i])
 
             elif self.auto_feed_step[i] == 1:
                 if self.port_sensor_hit[i]:
@@ -1268,7 +1392,7 @@ class AceDevice:
     def _do_seating_move(self, i):
         if not self.enable_feeder_mode:
             logging.debug("ACE: Slot %d move finished" % i)
-            self.set_slot_rfid_info(i)
+            self.set_slot_rfid_info(i, load=not self._loading_on_insert[i])
             return
         if self.port_sensor_hit[i]:
             logging.info("ACE: Slot %d sensor hit. Sending seating move at %d mm/s." % (i, self.load_speed))
@@ -1289,6 +1413,8 @@ class AceDevice:
                 self._last_logged_slot_status = [None, None, None, None]
             for i, slot in enumerate(slots[:4]):
                 rfid = slot.get('rfid')
+                if rfid == 0:
+                    self._insert_tag_wait.discard(i)
                 if rfid != 2:
                     self._slot_filament[i] = None
                     self._next_filament_poll[i] = 0.
@@ -1303,6 +1429,10 @@ class AceDevice:
                         "ACE: slot[%d] status %s -> %s (rfid=%s)",
                         i, prev, st, slot.get('rfid'))
                     self._last_logged_slot_status[i] = st
+                    if prev == 'empty' and st == 'preload' and self._is_v2:
+                        # The ACE 2 reports the tag as identified only when
+                        # its preload ends, but can answer earlier
+                        self._insert_tag_wait.add(i)
                     if (i in self._retract_in_progress
                             and st in ('empty', 'ready')):
                         logging.info(
@@ -1523,6 +1653,16 @@ class AceDevice:
         the touch UI and the web UI, then a print pause if we were running
         a job.
         """
+        slots = (self._info or {}).get('slots') or []
+        if kind == 'preload_error' and (
+                self._loading_on_insert[idx]
+                or (idx < len(slots) and slots[idx].get('rfid') == 2
+                    and self._auto_load_blocker(idx) is None)):
+            # The preload of the ACE fails when nothing stops it. The spool
+            # is loaded instead, see _start_auto_load.
+            logging.info("ACE: slot %d preload_error, loading instead", idx)
+            return
+
         # 1. Cancel any matching filament_feed operation. This is what makes
         #    the U1 touch screen pop the load-failed dialog.
         self._abort_filament_op(idx)
@@ -1577,6 +1717,14 @@ class AceDevice:
         """
         now = self.reactor.monotonic()
         slots = (self._info or {}).get('slots') or []
+        for i in sorted(self._insert_tag_wait):
+            if i >= len(slots) or slots[i].get('status') != 'preload':
+                self._insert_tag_wait.discard(i)
+            elif now >= self._next_insert_poll[i]:
+                self._next_insert_poll[i] = now + 1.
+                return ({'method': 'get_filament_info',
+                         'params': {'index': i}},
+                        lambda _ace, resp, i=i: self._insert_tag_reply(i, resp))
         for i, slot in enumerate(slots[:4]):
             if (slot.get('rfid') == 2 and self._slot_filament[i] is None
                     and slot.get('status') != 'preload'
@@ -1801,7 +1949,9 @@ class AceDevice:
         toolhead.dwell(delay)
 
 
-    def set_slot_rfid_info(self, index):
+    def set_slot_rfid_info(self, index, load=False):
+        """Send the tag details to the printer, then load the spool if load
+        is set and _start_auto_load allows it."""
         def _callback(_ace_ref, resp):
             if not resp or 'result' not in resp:
                 return
@@ -1908,6 +2058,10 @@ class AceDevice:
                 info['MF_DATE'] = datetime.now().strftime("%Y%m%d")
                 info['CARD_UID'] = [random.randint(0, 255) for _ in range(7)]
                 filament_detect._filament_info_update(index, info, is_clear=True)
+            if load:
+                # This runs in the reader thread
+                self.reactor.register_async_callback(
+                    lambda e: self._start_auto_load(index))
 
         self.send_request(request={"method": "get_filament_info", "params": {"index": index}}, callback=_callback)
         

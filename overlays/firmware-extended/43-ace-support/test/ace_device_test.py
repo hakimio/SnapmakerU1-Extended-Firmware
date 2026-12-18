@@ -3,7 +3,8 @@
 # SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
 # SPDX-FileCopyrightText: Copyright (c) 2026 @paxx12
 
-"""Test how Ace Mod handles ACE 2 errors, tags and lost connections.
+"""Test how Ace Mod handles ACE 2 errors, tags, inserted spools and lost
+connections.
 
 Loads the real `ace_device.py` and `ace2_protocol.py` with a small stand-in
 for the Klipper printer. The connection test also runs the real threads
@@ -42,7 +43,7 @@ ace_device = importlib.import_module("extras.ace_device")
 # Slot and filament states of the ACE 2
 READY, FEEDING, ROLLBACK, ASSISTING, PRELOADING = 0, 1, 2, 3, 5
 ASSIST_ERROR, PRELOAD_ERROR, STUCK = 131, 132, 133
-EMPTY, UNKNOWN, IDENTIFIED = 0, 1, 2
+EMPTY, UNKNOWN, IDENTIFIED, IDENTIFYING = 0, 1, 2, 3
 
 
 def message(field, payload):
@@ -81,6 +82,9 @@ class Reactor:
     def register_async_callback(self, callback):
         self.async_callbacks.append(callback)
 
+    def register_callback(self, callback, waketime=NOW):
+        self.async_callbacks.append(callback)
+
 
 class AceTestCase(unittest.TestCase):
     def setUp(self):
@@ -108,7 +112,7 @@ class AceTestCase(unittest.TestCase):
         motion_report.get_status = lambda _: {
             "live_extruder_velocity": self.velocity}
         toolhead.get_status = lambda _: {"extruder": self.extruder}
-        objects = {
+        self.objects = objects = {
             "gcode": self.gcode, "print_stats": self.print_stats,
             "motion_report": motion_report, "toolhead": toolhead,
             "filament_detect": self.filament_detect}
@@ -325,19 +329,102 @@ class TagTest(AceTestCase):
             self.report((READY, IDENTIFIED))
         self.assertEqual(self.sent(), [("get_filament_info", 0)])
 
-    def test_tag_is_used_when_the_preload_fails(self):
+
+
+class InsertTest(AceTestCase):
+    """An inserted spool is loaded as Load filament on the screen does."""
+    TAG = protocol._decode_filament_info(
+        message(3, b"A19-W00") + message(4, b"PLA Pure"))
+    NO_TAG = protocol._decode_filament_info(b"")
+    LOAD = mock.call("FEED_AUTO MODULE=left CHANNEL=0 LOAD=1")
+
+    def insert(self):
         self.make_ace()
+        self.channel = mock.MagicMock(
+            channel_state=["wait_insert", "wait_insert"], filament_ch=[0, 1],
+            config={"auto_mode": [True, True], "load_finish": [False] * 2},
+            module_name="left")
+        self.channel._set_channel_state = (
+            self.channel.channel_state.__setitem__)
+        self.filament_detect.filament_feed_objects = [
+            ("filament_feed left", self.channel)]
         self.report((READY, EMPTY))
-        for tag in (UNKNOWN, IDENTIFIED):
-            self.report((PRELOADING, tag))
-            self.assertEqual(self.ace._next_poll()[0]["method"], "get_temp"
-                             if tag == UNKNOWN else "get_status")
-        self.assertEqual(self.sent(), [])
-        for _ in range(3):
-            self.report((PRELOAD_ERROR, IDENTIFIED))
-        self.assertEqual([request for request in self.sent()
-                          if not request[0].startswith("stop_")],
-                         [("get_filament_info", 0)])
+        self.run_callbacks()
+        self.report((PRELOADING, IDENTIFYING))
+
+    def run_callbacks(self):
+        while self.reactor.async_callbacks:
+            self.reactor.async_callbacks.pop(0)(self.reactor.now)
+
+    def answer_tag_requests(self, reply):
+        for (method, _), callback in zip(self.sent(), self.callbacks):
+            if method == "get_filament_info":
+                callback(self.ace, reply)
+        self.run_callbacks()
+
+    def answer_poll(self, reply):
+        request, callback = self.ace._next_poll()
+        self.assertEqual(request["method"], "get_filament_info")
+        callback(self.ace, reply)
+        self.answer_tag_requests(reply)
+
+    def test_load_starts_when_the_tag_is_known(self):
+        self.insert()
+        self.answer_poll(self.TAG)
+        self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
+        self.assertEqual(self.channel.channel_state[0], "preload_finish")
+        info = self.filament_detect._filament_info_update.call_args[0][1]
+        self.assertEqual((info["VENDOR"], info["MAIN_TYPE"], info["SUB_TYPE"]),
+                         ("Generic", "PLA", "Pure"))
+        # The preload of the ACE fails, which must not stop the load
+        self.report((PRELOAD_ERROR, IDENTIFIED))
+        self.answer_tag_requests(self.TAG)
+        self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
+        self.gcode.respond_raw.assert_not_called()
+
+    def test_load_starts_after_the_preload_without_an_early_tag(self):
+        self.insert()
+        self.answer_poll(self.NO_TAG)
+        self.gcode.run_script.assert_not_called()
+        self.report((PRELOAD_ERROR, IDENTIFIED))
+        self.answer_tag_requests(self.TAG)
+        self.assertEqual(self.gcode.run_script.call_args_list, [self.LOAD])
+        self.gcode.respond_raw.assert_not_called()
+
+    def test_no_load_during_a_print(self):
+        self.insert()
+        self.start_print()
+        self.answer_poll(self.TAG)
+        self.filament_detect._filament_info_update.assert_called()
+        self.gcode.run_script.assert_not_called()
+        self.assertEqual(self.channel.channel_state[0], "wait_insert")
+        self.report((PRELOAD_ERROR, IDENTIFIED))
+        self.answer_tag_requests(self.TAG)
+        self.gcode.run_script.assert_not_called()
+        self.gcode.respond_raw.assert_called()
+
+    def test_preload_is_stopped_before_feeding(self):
+        self.insert()
+        self.answer_poll(self.TAG)
+        machine = self.objects["machine_state_manager"] = mock.MagicMock()
+        machine.get_status.return_value = {"action_code": "IDLE"}
+        self.tick()
+        machine.get_status.return_value = {"action_code": "AUTO_LOADING"}
+        self.channel.channel_state[0] = "load_feeding"
+
+        def moves():
+            return [request for request in self.sent()
+                    if request[1] == 0 and request[0] != "get_filament_info"]
+        moves()
+        self.tick()
+        self.assertEqual(moves(), [("stop_feed_filament", 0)])
+        self.tick(5.5)
+        self.assertEqual(moves(), [("stop_feed_filament", 0)])
+        self.report((PRELOAD_ERROR, IDENTIFIED))
+        self.run_callbacks()
+        moves()
+        self.tick()
+        self.assertEqual(moves(), [("feed_filament", 0)])
 
 
 class FakePort:
