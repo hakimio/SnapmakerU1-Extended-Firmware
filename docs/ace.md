@@ -130,7 +130,7 @@ resets the Ace Mod options.
 
 | Command | Description |
 |---|---|
-| `ACE_GET_STATUS` | Print the state of the ACE, its slots and the dryer |
+| `ACE_GET_STATUS` | Print the state of the ACE, its firmware version, its slots and the dryer |
 | `ACE_GET_TEMP` | Print the ACE 2 temperatures and humidity |
 | `ACE_START_DRYING TEMPERATURE=45 DURATION=240` | Start drying. `DURATION` is in minutes, 240 by default |
 | `ACE_STOP_DRYING` | Stop drying |

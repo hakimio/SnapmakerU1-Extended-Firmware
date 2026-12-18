@@ -44,6 +44,9 @@ HANDSHAKE_TIMEOUT = 5.0
 # running if only the connection was lost.
 STOP_METHODS = {'stop_feed_filament', 'stop_feed_assist', 'drying_stop'}
 
+# How often to ask the ACE 2 for its firmware version, 5 s apart
+INFO_REQUESTS = 5
+
 # Seconds before start_feed_assist is sent to the ACE 2 again
 ASSIST_RETRY_DELAY = 2.0    # after a refusal
 ASSIST_REPLY_TIMEOUT = 4.0  # without an answer
@@ -246,6 +249,10 @@ class AceDevice:
         self._saved_tags = self._load_tags()
         # Slots whose tag was not identified when the preload finished
         self._unread_tags = set()
+        # Asked for in _next_poll
+        self._firmware = None
+        self._info_requests = 0
+        self._next_info_poll = 0.
 
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
         self.printer.register_event_handler('klippy:disconnect', self._handle_disconnect)
@@ -941,6 +948,9 @@ class AceDevice:
                 if self._is_v2:
                     self._v2_callback_map = {}
                     self._v2_seq = 0
+                    self._firmware = None
+                    self._info_requests = 0
+                    self._next_info_poll = 0.
                     self.send_request(
                         request={'method': 'set_feed_check',
                                  'params': {
@@ -1773,10 +1783,34 @@ class AceDevice:
                 return ({'method': 'get_filament_info',
                          'params': {'index': i}},
                         lambda _ace, resp, i=i: self._store_filament(i, resp))
+        if (self._is_v2 and self._firmware is None
+                and self._info_requests <= INFO_REQUESTS
+                and now >= self._next_info_poll):
+            self._next_info_poll = now + 5.
+            self._info_requests += 1
+            if self._info_requests > INFO_REQUESTS:
+                logging.warning("ACE: the ACE 2 did not report its firmware "
+                                "version")
+            else:
+                if self._info_requests > 1:
+                    logging.info("ACE: no firmware version from the ACE 2, "
+                                 "asking again")
+                return {'method': 'get_info'}, self._store_firmware
         if self._is_v2 and now >= self._next_temp_poll:
             self._next_temp_poll = now + 10.
             return {'method': 'get_temp'}, self._store_temps
         return {'method': 'get_status'}, self._handle_status_update
+
+
+    def _store_firmware(self, _ace, response):
+        result = response.get('result') or {}
+        if not result.get('version'):
+            logging.warning("ACE: get_info answer without a version: %s",
+                            response)
+            return
+        self._firmware = result['version']
+        logging.info("ACE: ACE 2 firmware %r, bootloader %r",
+                     self._firmware, result.get('boot_version'))
 
 
     def _store_filament(self, idx, response):
@@ -2244,6 +2278,9 @@ class AceDevice:
             % (version, self.serial_name, self.baud),
             "  Connected: %s" % ('yes' if self._connected else 'no'),
         ]
+        if self._is_v2:
+            lines.append("  Firmware:  %s" % (
+                self._firmware or 'unknown, the ACE 2 did not report it'))
 
         if not self._connected:
             gcmd.respond_info("\n".join(lines))

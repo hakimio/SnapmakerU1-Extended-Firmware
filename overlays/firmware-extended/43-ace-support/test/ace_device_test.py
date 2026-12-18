@@ -573,6 +573,8 @@ class FakePort:
         elif cmd == protocol.CMD_FEED_OR_ROLLBACK and cls.refusals:
             cls.refusals -= 1
             payload = protocol.pb_uint32(1, 2)
+        elif cmd == protocol.CMD_GET_INFO:
+            payload = message(1, b"V1.1.63O") + message(2, b"V1.0.2")
         elif cmd == protocol.CMD_DISCOVER_DEVICE:
             payload = b"".join(protocol.pb_uint32(i, i) for i in (1, 2, 3))
         body = (bytes([head[0] | protocol.FLAG_RESPONSE]) + head[1:]
@@ -670,6 +672,9 @@ class ConnectionTest(AceTestCase):
         FakePort.answers = True
         self.run_reactor(lambda: feeds() == 2, 6)
         self.assertIn(protocol.CMD_SET_FEED_CHECK, FakePort.log)
+        # Asked again after the reconnect
+        self.assertIn(protocol.CMD_GET_INFO, FakePort.log)
+        self.assertEqual(self.ace._firmware, "V1.1.63O")
         self.assertEqual(self.reactor.timers, [self.ace._main_eval])
         self.assertNotIn(threading.current_thread(), FakePort.threads)
         self.assertLess(self.longest_call, 0.2)
