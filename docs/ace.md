@@ -93,8 +93,8 @@ insert it again.
 
 Values the ACE does not report are shown as **Unavailable**. The ACE 2 does not
 report the brand of a spool, so the printer uses `Generic`. The ACE 1 has no
-humidity reading. The box, heater and environment temperatures are read from
-the ACE 2 only.
+humidity reading. The heater and environment temperatures are read from the
+ACE 2 only.
 
 The brand on the page comes from the format of the tag, not from the spool:
 

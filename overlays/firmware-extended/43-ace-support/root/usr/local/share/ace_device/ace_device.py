@@ -1951,8 +1951,7 @@ class AceDevice:
             'humidity': info.get('humidity') or None,
             'temperatures': {
                 name: round(temps[name], 1) if temps.get(name) else None
-                for name in ('box1_temp', 'box2_temp', 'ptc1_temp',
-                             'ptc2_temp', 'env_temp')},
+                for name in ('ptc1_temp', 'ptc2_temp', 'env_temp')},
             'dryer': {
                 'status': dryer_status,
                 'active': drying,
@@ -2318,11 +2317,9 @@ class AceDevice:
             r = response['result']
             self.gcode.respond_info(
                 "ACE 2 Pro temperatures:\n"
-                "  Box 1: %.1f C    Box 2: %.1f C\n"
                 "  PTC 1: %.1f C    PTC 2: %.1f C\n"
                 "  Env:   %.1f C    Humidity: %.1f %%"
-                % (r.get('box1_temp', 0.0), r.get('box2_temp', 0.0),
-                   r.get('ptc1_temp', 0.0), r.get('ptc2_temp', 0.0),
+                % (r.get('ptc1_temp', 0.0), r.get('ptc2_temp', 0.0),
                    r.get('env_temp', 0.0), r.get('env_humidity', 0.0)))
 
         self.send_request(request={'method': 'get_temp'}, callback=callback)

@@ -240,8 +240,6 @@ function renderDevice(ace) {
     // Only the ACE 2 has these sensors
     if (ace.model === 'ACE 2 Pro') {
         values.push(
-            ['Box 1', unit(t.box1_temp, ' °C')],
-            ['Box 2', unit(t.box2_temp, ' °C')],
             ['Heater 1', unit(t.ptc1_temp, ' °C')],
             ['Heater 2', unit(t.ptc2_temp, ' °C')],
             ['Environment', unit(t.env_temp, ' °C')]);
