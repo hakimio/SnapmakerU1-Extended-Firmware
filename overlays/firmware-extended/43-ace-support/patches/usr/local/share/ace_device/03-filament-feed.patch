@@ -116,8 +116,8 @@ Take the filament state from the ACE, unless `enable_feeder_mode` is set.
  
                              for retry_extrude in range(retry_extrude_times):
 +                                # The ACE bypasses the side feeder wheels, so they can't
-+                                # confirm the first try. Use the coil from its second push.
-+                                use_coil_freq = retry > 0 or (retry_extrude > 0 and self._is_ace_direct())
++                                # confirm the first try. Use the coil from its first push.
++                                use_coil_freq = retry > 0 or self._is_ace_direct()
                                  if inductance_coil is not None:
                                      coil_freq_start = inductance_coil.get_coil_freq()
                                      coil_freq_end_min = coil_freq_end_max = coil_freq_start
