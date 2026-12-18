@@ -296,8 +296,9 @@ class SlotErrorTest(AceTestCase):
 
 
 class TagTest(AceTestCase):
-    def filament(self, sku, f_type):
+    def filament(self, sku, f_type, tag_format=0):
         payload = b"".join((
+            protocol.pb_uint32(2, tag_format),
             message(3, sku.encode()), message(4, f_type.encode()),
             message(5, protocol.pb_uint32(1, 0xFF8800FF))))
         self.ace.set_slot_rfid_info(0)
@@ -321,6 +322,29 @@ class TagTest(AceTestCase):
             with self.subTest(tag=tag):
                 self.make_ace()
                 self.assertEqual(self.filament(*tag), expected)
+
+    def test_tag_format(self):
+        # Field 2, which ACE2-Open sets for more tag formats
+        for tag_format, brand in ((101, "Anycubic"), (0x0102, "Bambu Lab"),
+                                  (0x0101, "OpenSpool"), (0, "")):
+            with self.subTest(tag_format=tag_format):
+                self.make_ace()
+                self.assertEqual(self.filament("SM1EF5E298", "PLA Matte",
+                                               tag_format),
+                                 ("Generic", "PLA", "Matte"))
+                self.assertEqual(self.ace._saved_tags[0]["brand"], brand)
+        # A tag UID without filament details is not sent to the printer, and
+        # the web page shows the tag as unknown
+        self.make_ace()
+        self.assertIsNone(self.filament("04A1B2C3D4E5F6", "", 0x0201))
+        self.ace._store_filament(0, protocol._decode_filament_info(
+            protocol.pb_uint32(2, 0x0201) + message(3, b"04A1B2C3D4E5F6")))
+        slot = self.ace._get_slot_status(0, {"status": "ready", "rfid": 2})
+        self.assertEqual((slot["rfid"], slot["filament"]), (1, None))
+
+    def test_dryer_state_ignores_the_rotation_bits(self):
+        status = protocol._decode_status(message(2, protocol.pb_uint32(1, 0x82)))
+        self.assertEqual(status["result"]["dryer_status"]["status"], "keeping")
 
     def test_remaining_length_is_in_metres(self):
         info = protocol._decode_filament_info(

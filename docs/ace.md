@@ -88,6 +88,19 @@ report the brand of a spool, so the printer uses `Generic`. The ACE 1 has no
 humidity reading. The box, heater and environment temperatures are read from
 the ACE 2 only.
 
+The brand on the page comes from the format of the tag, not from the spool:
+
+| Tag format | Brand shown |
+|---|---|
+| Anycubic, including tags you write in that format | Anycubic |
+| Bambu Lab, read by ACE2-Open firmware | Bambu Lab |
+| OpenSpool, Spoolman, Prusament or Creality, read by ACE2-Open firmware | OpenSpool |
+
+Other modified ACE 2 firmware, such as OpenCubic, reports a Bambu Lab tag in the
+Anycubic format, so the page shows Anycubic. ACE2-Open reports a tag it cannot
+decode by its UID only. Ace Mod shows it as a tag without known filament and
+does not load the spool on insert.
+
 When Ace Mod is disabled, or the ACE is disconnected or stops responding, the
 page says so and hides the last values.
 

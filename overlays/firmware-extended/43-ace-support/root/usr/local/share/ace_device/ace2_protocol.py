@@ -68,6 +68,19 @@ DRY_STATE_NAMES = {
     0: 'free', 1: 'starting', 2: 'keeping', 3: 'stopping',
     4: 'ptc_error', 5: 'ntc_error',
 }
+# ACE2-Open sets bits 6 and 7 of the dryer state for spool rotation
+DRY_STATE_MASK = 0x0F
+
+# Tag format, field 2 of the filament details. 101 is the Anycubic layout,
+# which stock firmware requires. ACE2-Open adds the others.
+TAG_FORMAT_BRANDS = {
+    101: 'Anycubic',
+    0x0101: 'OpenSpool',  # OpenSpool, Spoolman, Prusament or Creality
+    0x0102: 'Bambu Lab',
+}
+# ACE2-Open: a tag without filament details. The sku holds the tag UID or a
+# Spoolman ID, and the other fields are not valid.
+TAG_FORMATS_WITHOUT_DETAILS = {0x0201, 0x0202, 0x0203}
 
 
 # ---- CRC --------------------------------------------------------------------
@@ -296,7 +309,7 @@ def _decode_status(payload):
     }
     if 2 in f:
         d = pb_decode(f[2][0][1])
-        dry_state_index = cast(int, pb_first(d, 1, 0))
+        dry_state_index = cast(int, pb_first(d, 1, 0)) & DRY_STATE_MASK
         result['dryer_status'] = {
             'status': DRY_STATE_NAMES.get(dry_state_index, 'free'),
             'target_temp': pb_first(d, 2, 0),
@@ -362,6 +375,7 @@ def _decode_filament_info(payload):
             primary_rgb = [r, g, b]
     if not colors:
         colors = [[0, 0, 0, 255]]
+    tag_format = cast(int, pb_first(f, 2, 0))
 
     ex_min = ex_max = 0
     if 6 in f:
@@ -385,7 +399,8 @@ def _decode_filament_info(payload):
         'index': pb_first(f, 1, 0),
         'sku': sku,
         'type': typ,
-        'brand': '',
+        'brand': TAG_FORMAT_BRANDS.get(tag_format, ''),
+        'format': tag_format,
         'color': primary_rgb,
         'colors': colors,
         'extruder_temp': {'min': ex_min, 'max': ex_max},
@@ -396,10 +411,11 @@ def _decode_filament_info(payload):
         'remainder': round(cast(int, pb_first(f, 11, 0)) / 1000.0, 1),
         'code': pb_first(f, 12, 0),
         # Logged to find out what they hold
-        'unknown': {n: [v for _, v in f[n]] for n in (2, 10) if n in f},
+        'unknown': {n: [v for _, v in f[n]] for n in (10,) if n in f},
         # v2 does not return a separate rfid flag; we use the presence of an
         # sku/type string as the "identified" signal (v1 uses rfid==2 here).
-        'rfid': 2 if (sku or typ) else 1,
+        'rfid': (2 if (sku or typ)
+                 and tag_format not in TAG_FORMATS_WITHOUT_DETAILS else 1),
     }
     return {'result': result}
 

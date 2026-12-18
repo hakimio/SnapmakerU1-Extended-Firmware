@@ -62,7 +62,8 @@ def _parse_ace2_tag(sku, f_type):
     The ACE 2 does not report the brand. The product code does not tell it
     either: tags of other brands need an Anycubic code such as AHPLBK-101 to
     be accepted, and modified ACE 2 firmware reports the codes of other
-    brands, such as A19-W00 on a Bambu Lab spool. The type can include the
+    brands, such as A19-W00 on a Bambu Lab spool. The tag format gives a
+    rough brand, which only the web page shows. The type can include the
     subtype, such as "PLA Matte".
     """
     f_type, _, subtype = f_type.strip().partition(' ')
@@ -1783,6 +1784,9 @@ class AceDevice:
         if result.get('rfid') == 2:
             self._slot_filament[idx] = result
             self._save_tag(idx, result)
+        elif result.get('format') in ace2_protocol.TAG_FORMATS_WITHOUT_DETAILS:
+            # A tag without filament details, which reading again won't change
+            self._slot_filament[idx] = result
 
 
     def _load_tags(self):
@@ -1875,7 +1879,10 @@ class AceDevice:
         rfid = slot.get('rfid')
         filament = None
         details = self._slot_filament[idx] if rfid == 2 else None
-        if rfid and not details:
+        if details and details.get('rfid') != 2:
+            # A tag without filament details, see _store_filament
+            rfid, details = 1, None
+        elif rfid and not details:
             # A tag the ACE no longer reports, see _saved_tags
             details = self._saved_tags.get(idx)
         if details:
@@ -2040,10 +2047,10 @@ class AceDevice:
             # the most common thing to verify (should read ~1.75 mm).
             logging.info(
                 "ACE: filament_info slot=%d sku=%s type=%s brand=%s "
-                "diameter=%s color=%s total=%s remainder=%s rfid=%s",
+                "diameter=%s color=%s total=%s remainder=%s format=%s rfid=%s",
                 index, s.get('sku'), s.get('type'), s.get('brand'),
                 s.get('diameter'), s.get('color'), s.get('total'),
-                s.get('remainder'), s.get('rfid'))
+                s.get('remainder'), s.get('format'), s.get('rfid'))
             if s.get('unknown'):
                 logging.info("ACE: filament_info slot=%d unknown fields: %s",
                              index, s['unknown'])
