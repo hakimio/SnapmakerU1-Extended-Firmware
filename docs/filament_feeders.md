@@ -63,6 +63,42 @@ preload_length: 2000
 
 Values between 600 and 2500 are accepted. Restart Klipper after saving.
 
+## Load temperature
+
+The extended firmware loads filament at the print temperature of its filament
+type. Stock firmware loads at a higher temperature. Both come from the stock
+filament table:
+
+| Filament type | Extended firmware | Stock |
+|---|---|---|
+| PLA | 220 °C | 250 °C |
+| PETG | 255 °C | 270 °C |
+| ABS | 270 °C | 280 °C |
+| TPU | 240 °C | 250 °C |
+
+The temperature for some vendors and subtypes differs, such as 230 °C for
+Snapmaker PLA Silk. Filament without a known type still loads at 250 °C. The
+temperature for unloading is unchanged.
+
+To use the stock load temperatures, select **Print Preferences → Load
+Temperature → Stock** in Firmware Config.
+
+To set the temperature of a filament type, create a file in `extended/klipper/`,
+such as `load_temperature.cfg`, and restart Klipper:
+
+```cfg
+[filament_parameters]
+load_temp_pla: 215
+load_temp_petg: 245
+```
+
+The name after `load_temp_` is the filament type the printer shows, such as
+`pla`, `petg` or `pla-cf`. Values between 170 and 300 °C are accepted. A value
+set here applies with either **Load Temperature** option.
+
+A lower temperature can leave residue in the nozzle when you load a filament
+after one that prints hotter, such as PLA after PETG.
+
 ## Troubleshooting
 
 **Filament stops before reaching the toolhead:** check that **Filament
@@ -71,3 +107,7 @@ Feeders** matches your hardware. If you use a custom file, check that it is in
 
 **Klipper fails to start with a `preload_length` error:** the value is
 outside 600–2500 mm.
+
+**Klipper fails to start with a `load_temp_` error:** the value is outside
+170–300 °C, or the firmware is older than this feature. Remove the option or
+the file.

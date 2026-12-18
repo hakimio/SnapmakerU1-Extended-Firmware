@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-PackageHomePage: https://github.com/paxx12-snapmaker-u1/SnapmakerU1-Extended-Firmware
+
+settings:
+  print_preferences:
+    items:
+      load_temperature:
+        label: Load Temperature
+        description: Selects the nozzle temperature for loading filament. Print temperature uses the print temperature of the filament type, such as 220 °C for PLA and 255 °C for PETG. Stock uses the higher stock load temperature, such as 250 °C for PLA and 270 °C for PETG.
+        help_url: http://snapmakeru1-extended-firmware.pages.dev/filament_feeders#load-temperature
+        get_cmd:
+          - bash
+          - -c
+          - test -e /oem/printer_data/config/extended/klipper/load_temp_stock.cfg && echo "stock" || echo "print"
+        options:
+          print:
+            label: Print temperature
+            cmd:
+              - bash
+              - -xc
+              - |
+                rm -f /oem/printer_data/config/extended/klipper/load_temp_stock.cfg &&
+                echo "Load temperature set to the print temperature. Restarting Klipper..." &&
+                /etc/init.d/S60klipper restart
+          stock:
+            label: Stock
+            cmd:
+              - bash
+              - -xc
+              - |
+                mkdir -p /oem/printer_data/config/extended/klipper &&
+                ln -sf /usr/local/share/firmware-config/tweaks/klipper/load_temp_stock.cfg /oem/printer_data/config/extended/klipper/load_temp_stock.cfg &&
+                echo "Load temperature set to Stock. Restarting Klipper..." &&
+                /etc/init.d/S60klipper restart
+        default: print

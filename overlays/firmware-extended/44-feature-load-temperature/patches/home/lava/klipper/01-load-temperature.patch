@@ -1,0 +1,49 @@
+filament_parameters: Load filament at its print temperature
+
+Stock loads every PLA at 250 C and PETG at 270 C, from the load_temp
+values of the filament table. The same table holds the print
+temperature, 220 C for PLA and 255 C for PETG. Load at that instead,
+unless load_at_print_temp is False, and allow a temperature per
+filament type with load_temp_<type> in [filament_parameters].
+---
+--- a/klippy/extras/filament_parameters.py
++++ b/klippy/extras/filament_parameters.py
+@@ -1714,6 +1714,12 @@
+     def __init__(self, config):
+         self.printer = config.get_printer()
+         self.reactor = self.printer.get_reactor()
++        # Load filament at its print temperature, or at a temperature set
++        # per filament type, such as load_temp_pla: 220
++        self._load_at_print_temp = config.getboolean('load_at_print_temp', True)
++        self._load_temps = {
++            option[len('load_temp_'):]: config.getint(option, minval=170, maxval=300)
++            for option in config.get_prefix_options('load_temp_')}
+         config_dir = self.printer.get_snapmaker_config_dir()
+         config_name = FILAMENT_PARA_STANDARD_02_CFG_FILE
+         self._config_standard_02_path = os.path.join(config_dir, config_name)
+@@ -1808,6 +1814,16 @@
+ 
+     def get_filament_parameters(self, filament_vendor, filament_main_type, filament_sub_type,
+                         nozzle_diameter=0.4, nozzle_volume_type='standard'):
++        filament_parameters = self._get_stock_filament_parameters(
++            filament_vendor, filament_main_type, filament_sub_type,
++            nozzle_diameter, nozzle_volume_type)
++        load_temp = self._load_temps.get(str(filament_main_type).lower())
++        if load_temp:
++            filament_parameters['load_temp'] = load_temp
++        return filament_parameters
++
++    def _get_stock_filament_parameters(self, filament_vendor, filament_main_type, filament_sub_type,
++                        nozzle_diameter=0.4, nozzle_volume_type='standard'):
+         filament_parameters = {
+             'load_temp': FILAMENT_LOAD_TEMP_UNKNOWN,
+             'unload_temp': FILAMENT_UNLOAD_TEMP_UNKNOWN,
+@@ -1895,6 +1911,8 @@
+                 value = self._search_filament_param_value(config, filament_vendor, filament_main_type, filament_sub_type, 'print_temp')
+                 if value != None and value > 0:
+                     filament_parameters['print_temp'] = value
++                    if self._load_at_print_temp:
++                        filament_parameters['load_temp'] = value
+ 
+                 value = self._search_filament_param_value(config, filament_vendor, filament_main_type, filament_sub_type, 'flow_k')
+                 if value != None and value >= 0:
